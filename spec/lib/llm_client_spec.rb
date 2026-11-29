@@ -30,7 +30,15 @@ describe ::DiscourseChatbot::LlmClient do
   end
 
   it "uses the reasoning-model request path for GPT-6 models" do
-    %w[gpt-6-astra gpt-6.1-sol gpt-6-sol gpt-6-luna].each do |model|
+    %w[
+      gpt-6.2-astra
+      gpt-6.2-sol
+      gpt-6.1-terra
+      gpt-6-astra
+      gpt-6.1-sol
+      gpt-6-sol
+      gpt-6-luna
+    ].each do |model|
       SiteSetting.chatbot_open_ai_model_low_trust = model
 
       expect(described_class.new(trust_level: "low")).to be_reasoning_model
@@ -38,7 +46,17 @@ describe ::DiscourseChatbot::LlmClient do
   end
 
   it "supports allowed_tools only for official OpenAI Responses configurations" do
-    %w[gpt-5.4-mini gpt-5.6 gpt-6-astra gpt-6.1-sol gpt-6-sol gpt-6-luna].each do |model|
+    %w[
+      gpt-5.4-mini
+      gpt-5.6
+      gpt-6.2-astra
+      gpt-6.2-sol
+      gpt-6.1-terra
+      gpt-6-astra
+      gpt-6.1-sol
+      gpt-6-sol
+      gpt-6-luna
+    ].each do |model|
       SiteSetting.chatbot_open_ai_model_low_trust = model
       expect(described_class.new(trust_level: "low")).to be_supports_allowed_tools
     end
@@ -65,7 +83,17 @@ describe ::DiscourseChatbot::LlmClient do
     messages = [
       { role: "developer", content: "Stable instructions", prompt_cache_breakpoint: true },
     ]
-    %w[gpt-5.6 gpt-5.6-sol gpt-6-astra gpt-6.1-sol gpt-6-sol gpt-6-luna].each do |model|
+    %w[
+      gpt-5.6
+      gpt-5.6-sol
+      gpt-6.2-astra
+      gpt-6.2-sol
+      gpt-6.1-terra
+      gpt-6-astra
+      gpt-6.1-sol
+      gpt-6-sol
+      gpt-6-luna
+    ].each do |model|
       SiteSetting.chatbot_open_ai_model_low_trust = model
       parameters = described_class.new(trust_level: "low").responses_parameters(messages)
 

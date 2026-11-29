@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 # name: discourse-chatbot
 # about: a plugin that allows you to have a conversation with a configurable chatbot in Chat, Topics and Private Messages
-# version: 3.2.0
+# version: 3.2.1
 # authors: merefield
 # url: https://github.com/merefield/discourse-chatbot
 
@@ -43,6 +43,9 @@ module ::DiscourseChatbot
   NON_POST_URL_REGEX = %r{\bhttps?:\/\/[^\s\/$.?#].[^\s)]*}
 
   REASONING_MODELS = %w[
+    gpt-6.2-astra
+    gpt-6.2-sol
+    gpt-6.1-terra
     gpt-6-astra
     gpt-6.1-sol
     gpt-6-sol

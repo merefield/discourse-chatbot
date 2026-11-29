@@ -198,6 +198,9 @@ RSpec.describe SiteSetting do
 
     expect(model_choices.call(:chatbot_open_ai_model_high_trust)).to eq(
       %w[
+        gpt-6.2-astra
+        gpt-6.2-sol
+        gpt-6.1-terra
         gpt-6-astra
         gpt-6.1-sol
         gpt-6-sol
@@ -221,28 +224,41 @@ RSpec.describe SiteSetting do
         gpt-5-nano
         gpt-4.1
         gpt-4.1-mini
-        gpt-4.1-nano
       ],
     )
     expect(model_choices.call(:chatbot_open_ai_embeddings_model)).to eq(
       %w[text-embedding-ada-002 text-embedding-3-small text-embedding-3-large],
     )
     expect(model_choices.call(:chatbot_support_picture_creation_model)).to eq(
-      %w[gpt-image-2.5-sunburst gpt-image-2.5-flare gpt-image-2 gpt-image-1.5 gpt-image-1-mini],
+      %w[
+        gpt-image-2.6-sunburst
+        gpt-image-2.6-flare
+        gpt-image-2.5-sunburst
+        gpt-image-2.5-flare
+        gpt-image-2
+        gpt-image-1.5
+        gpt-image-1-mini
+      ],
     )
     expect(model_choices.call(:chatbot_anthropic_model_high_trust)).to eq(
       %w[
+        claude-fable-5-2
         claude-fable-5-1
         claude-fable-5
         claude-opus-5-5
         claude-opus-5
         claude-sonnet-5-5
         claude-sonnet-5
+        claude-haiku-5-5
         claude-haiku-4-5
       ],
     )
     expect(model_choices.call(:chatbot_google_gemini_model_high_trust)).to eq(
       %w[
+        gemini-4-carbon
+        gemini-4-neon
+        gemini-4-hydrogen
+        gemini-4-argon
         gemini-3.8-flash
         gemini-3.7-flash
         gemini-3.6-flash
@@ -260,11 +276,30 @@ RSpec.describe SiteSetting do
       %w[gemini-embedding-2 gemini-embedding-001],
     )
     expect(model_choices.call(:chatbot_google_gemini_image_model)).to eq(
-      %w[gemini-3.1-flash-image gemini-3.1-flash-lite-image gemini-3-pro-image],
+      %w[
+        gemini-nano-banana-2.1
+        gemini-3.1-flash-image
+        gemini-3.1-flash-lite-image
+        gemini-3-pro-image
+      ],
     )
     expect(model_choices.call(:chatbot_x_ai_model_high_trust)).to eq(
-      %w[grok-4.6 grok-4.5 grok-4.3 grok-build-0.1 grok-4.20-reasoning grok-4.20-non-reasoning],
+      %w[grok-4.7 grok-4.6 grok-4.5 grok-4.3 grok-4.20-reasoning grok-4.20-non-reasoning],
     )
+  end
+
+  it "offers the same provider models across trust levels and vision" do
+    %w[open_ai anthropic google_gemini x_ai].each do |provider|
+      choices = settings.fetch("chatbot_#{provider}_model_high_trust".to_sym)[:valid_values]
+      %w[medium low].each do |trust_level|
+        expect(
+          settings.fetch("chatbot_#{provider}_model_#{trust_level}_trust".to_sym)[:valid_values],
+        ).to eq(choices)
+      end
+      expect(settings.fetch("chatbot_#{provider}_vision_model".to_sym)[:valid_values]).to eq(
+        choices,
+      )
+    end
   end
 
   it "uses current provider model defaults" do
