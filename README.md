@@ -570,6 +570,10 @@ The language model is selected independently for low-, medium-, and high-trust u
 
 Leave a custom URL blank to use Chatbot's built-in official endpoint for the selected provider. Generation controls for temperature, top-p, frequency penalty, and presence penalty are shown only for OpenAI and xAI, whose supported API shapes accept them. `chatbot_api_supports_name_attribute` is OpenAI-only and should remain disabled for custom endpoints unless they explicitly document support. OpenAI reasoning and Responses API settings are hidden for the other providers.
 
+### Retired OpenAI image selections
+
+OpenAI [shut down `gpt-image-1.5` and `gpt-image-1-mini`](https://developers.openai.com/api/docs/deprecations) on 1 December 2026. If your site saved either model for OpenAI image generation and editing, choose and save a supported model such as `gpt-image-2.6-sunburst` or `gpt-image-2.6-flare` in `chatbot_support_picture_creation_model`. Upgrading removes the old options from the dropdown but does not rewrite saved settings. Custom model names and endpoints are unchanged.
+
 ### Quick OpenAI example
 
 1. Create an [OpenAI API key](https://platform.openai.com/api-keys) and ensure API billing is enabled.
