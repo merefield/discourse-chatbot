@@ -2103,7 +2103,7 @@ describe ::DiscourseChatbot::Bot, "#merge_tools" do
     expect(tool_mapping).to have_key("escalate_to_staff")
   end
 
-  %w[gpt-image-1-mini gpt-image-1.5 gpt-image-2].each do |model_name|
+  %w[gpt-image-2 gpt-image-2.6-sunburst gpt-image-2.6-flare].each do |model_name|
     it "includes paint_edit_picture for #{model_name}" do
       enable_tools.call("paint_edit_picture")
       SiteSetting.chatbot_support_picture_creation_model = model_name

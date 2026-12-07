@@ -236,8 +236,6 @@ RSpec.describe SiteSetting do
         gpt-image-2.5-sunburst
         gpt-image-2.5-flare
         gpt-image-2
-        gpt-image-1.5
-        gpt-image-1-mini
       ],
     )
     expect(model_choices.call(:chatbot_anthropic_model_high_trust)).to eq(
