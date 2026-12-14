@@ -350,8 +350,9 @@ They still consume input tokens, and changes to eligible tools, conversation his
 prompt content can reduce reuse. Compare the existing cached-input and cache-write usage
 statistics to assess the cost for your conversations. See OpenAI's
 [tool-caching guidance](https://developers.openai.com/api/docs/guides/prompt-caching#manage-tools-with-append-only-updates).
-Official OpenAI GPT-5.6, GPT-6 and GPT-6.1 requests also place an explicit cache breakpoint after
-the fixed developer instructions while keeping implicit conversation caching enabled.
+On the official OpenAI endpoint, Chatbot adds an explicit cache breakpoint after the fixed
+developer instructions for GPT-5.6 and all listed GPT-6 reply models, including GPT-6.3 Astra.
+Implicit conversation caching stays enabled.
 
 For user-information collection and staff escalation, the criteria also consider
 whether the user requests the action or answers a pending collection question. This is a
@@ -569,6 +570,8 @@ The language model is selected independently for low-, medium-, and high-trust u
 `chatbot_embeddings_provider`, `chatbot_vision_provider`, and `chatbot_image_provider` select providers for those capabilities independently of the reply provider. Their model settings are likewise shown only for the selected provider.
 
 Leave a custom URL blank to use Chatbot's built-in official endpoint for the selected provider. Generation controls for temperature, top-p, frequency penalty, and presence penalty are shown only for OpenAI and xAI, whose supported API shapes accept them. `chatbot_api_supports_name_attribute` is OpenAI-only and should remain disabled for custom endpoints unless they explicitly document support. OpenAI reasoning and Responses API settings are hidden for the other providers.
+
+For OpenAI replies, GPT-6.3 Astra is opt-in and its lowest supported reasoning effort is `low`. When selected on the official endpoint, Chatbot sends `low` for a saved `none` or `minimal` without changing the saved setting.
 
 ### Retired OpenAI image selections
 

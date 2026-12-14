@@ -114,7 +114,12 @@ module DiscourseChatbot
       parameters[:max_output_tokens] = reasoning_output_tokens if reasoning_output_tokens.positive?
 
       reasoning = {}
-      reasoning[:effort] = @model_reasoning_level if @model_reasoning_level.present?
+      effort = @model_reasoning_level
+      if @official_openai_endpoint && @model_name == "gpt-6.3-astra" &&
+           %w[none minimal].include?(effort)
+        effort = "low"
+      end
+      reasoning[:effort] = effort if effort.present?
       reasoning[:summary] = "auto" if include_reasoning_summary
       parameters[:reasoning] = reasoning if reasoning.present?
 
@@ -147,7 +152,8 @@ module DiscourseChatbot
     end
 
     def explicit_prompt_caching?
-      @official_openai_endpoint && @model_name.match?(/\Agpt-(?:5\.6|6|6\.1|6\.2)(?:-|\z)/)
+      @official_openai_endpoint &&
+        @model_name.match?(/\Agpt-(?:5\.6|6|6\.1|6\.2|6\.3-astra)(?:-|\z)/)
     end
 
     def chat_completions_messages(messages)

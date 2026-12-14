@@ -150,6 +150,7 @@ plugins:
     type: enum
     default: gpt-4.1-mini
     choices: &chatbot_open_ai_models
+      - gpt-6.3-astra
       - gpt-6.2-astra
       - gpt-6.2-sol
       - gpt-6.1-terra
