@@ -350,8 +350,9 @@ They still consume input tokens, and changes to eligible tools, conversation his
 prompt content can reduce reuse. Compare the existing cached-input and cache-write usage
 statistics to assess the cost for your conversations. See OpenAI's
 [tool-caching guidance](https://developers.openai.com/api/docs/guides/prompt-caching#manage-tools-with-append-only-updates).
-Official OpenAI GPT-5.6, GPT-6 and GPT-6.1 requests also place an explicit cache breakpoint after
-the fixed developer instructions while keeping implicit conversation caching enabled.
+On the official OpenAI endpoint, Chatbot adds an explicit cache breakpoint after the fixed
+developer instructions for GPT-5.6 and all listed GPT-6 reply models, including GPT-6.3 Astra.
+Implicit conversation caching stays enabled.
 
 For user-information collection and staff escalation, the criteria also consider
 whether the user requests the action or answers a pending collection question. This is a
