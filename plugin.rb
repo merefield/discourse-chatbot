@@ -43,6 +43,7 @@ module ::DiscourseChatbot
   NON_POST_URL_REGEX = %r{\bhttps?:\/\/[^\s\/$.?#].[^\s)]*}
 
   REASONING_MODELS = %w[
+    gpt-6.3-astra
     gpt-6.2-astra
     gpt-6.2-sol
     gpt-6.1-terra

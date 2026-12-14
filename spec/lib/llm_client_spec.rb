@@ -31,6 +31,7 @@ describe ::DiscourseChatbot::LlmClient do
 
   it "uses the reasoning-model request path for GPT-6 models" do
     %w[
+      gpt-6.3-astra
       gpt-6.2-astra
       gpt-6.2-sol
       gpt-6.1-terra
@@ -49,6 +50,7 @@ describe ::DiscourseChatbot::LlmClient do
     %w[
       gpt-5.4-mini
       gpt-5.6
+      gpt-6.3-astra
       gpt-6.2-astra
       gpt-6.2-sol
       gpt-6.1-terra
@@ -76,6 +78,17 @@ describe ::DiscourseChatbot::LlmClient do
     %w[anthropic google_gemini x_ai].each do |provider|
       SiteSetting.chatbot_llm_provider = provider
       expect(described_class.new(trust_level: "low")).not_to be_supports_allowed_tools
+    end
+  end
+
+  it "uses Astra's lowest supported effort without changing the saved setting" do
+    SiteSetting.chatbot_open_ai_model_low_trust = "gpt-6.3-astra"
+
+    { "none" => "low", "minimal" => "low", "medium" => "medium" }.each do |saved, expected|
+      SiteSetting.chatbot_open_ai_model_reasoning_level = saved
+      parameters = described_class.new(trust_level: "low").responses_parameters([])
+      expect(parameters.dig(:reasoning, :effort)).to eq(expected)
+      expect(SiteSetting.chatbot_open_ai_model_reasoning_level).to eq(saved)
     end
   end
 
