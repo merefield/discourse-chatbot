@@ -198,6 +198,7 @@ RSpec.describe SiteSetting do
 
     expect(model_choices.call(:chatbot_open_ai_model_high_trust)).to eq(
       %w[
+        gpt-6.3-astra
         gpt-6.2-astra
         gpt-6.2-sol
         gpt-6.1-terra
@@ -286,13 +287,16 @@ RSpec.describe SiteSetting do
     )
   end
 
-  it "offers the same provider models across trust levels and vision" do
+  it "offers consistent trust-level choices and supported vision models" do
     %w[open_ai anthropic google_gemini x_ai].each do |provider|
       choices = settings.fetch("chatbot_#{provider}_model_high_trust".to_sym)[:valid_values]
       %w[medium low].each do |trust_level|
         expect(
           settings.fetch("chatbot_#{provider}_model_#{trust_level}_trust".to_sym)[:valid_values],
         ).to eq(choices)
+      end
+      if provider == "open_ai"
+        choices = choices.reject { |choice| choice[:value] == "gpt-6.3-astra" }
       end
       expect(settings.fetch("chatbot_#{provider}_vision_model".to_sym)[:valid_values]).to eq(
         choices,
