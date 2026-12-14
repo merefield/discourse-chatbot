@@ -3,6 +3,8 @@
 module PageObjects
   module Components
     class FunctionPlots < PageObjects::Components::Base
+      PLOT_AREA = ".chatbot-function-plot__canvas .zoom-and-drag"
+
       def has_rendered_graphs?(count:)
         page.has_css?(".chatbot-function-plot__canvas svg", count: count) &&
           page.has_css?(".chatbot-function-plot__canvas .graph", minimum: count)
@@ -24,21 +26,14 @@ module PageObjects
       end
 
       def move_over_2d_plot(relative_x:)
-        page.driver.with_playwright_page do |browser_page|
-          canvas = browser_page.locator(".chatbot-function-plot__canvas .zoom-and-drag").first
-          canvas.scroll_into_view_if_needed
-          box = canvas.bounding_box
-          browser_page.mouse.move(
-            box["x"] + box["width"] * relative_x,
-            box["y"] + box["height"] / 2,
-          )
-        end
+        canvas = find(PLOT_AREA, match: :first).native
+        canvas.scroll_into_view_if_needed
+        box = canvas.bounding_box
+        browser_mouse.move(box["x"] + box["width"] * relative_x, box["y"] + box["height"] / 2)
       end
 
       def leave_plot
-        page.driver.with_playwright_page do |browser_page|
-          browser_page.mouse.move(browser_page.evaluate("window.innerWidth") - 40, 500)
-        end
+        browser_mouse.move(page.evaluate_script("window.innerWidth") - 40, 500)
       end
 
       def has_trace_points?(count:)
@@ -86,15 +81,7 @@ module PageObjects
       end
 
       def pan_plot
-        page.driver.with_playwright_page do |browser_page|
-          canvas = browser_page.locator(".chatbot-function-plot__canvas .zoom-and-drag").first
-          canvas.scroll_into_view_if_needed
-          box = canvas.bounding_box
-          browser_page.mouse.move(box["x"] + 200, box["y"] + 150)
-          browser_page.mouse.down
-          browser_page.mouse.move(box["x"] + 280, box["y"] + 190, steps: 10)
-          browser_page.mouse.up
-        end
+        drag_with_pointer(from: PLOT_AREA, by: { x: 80, y: 40 })
       end
 
       def curve_path
@@ -102,12 +89,8 @@ module PageObjects
       end
 
       def zoom_plot(delta_y: -300)
-        page.driver.with_playwright_page do |browser_page|
-          canvas = browser_page.locator(".chatbot-function-plot__canvas .zoom-and-drag").first
-          box = canvas.bounding_box
-          browser_page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-          browser_page.mouse.wheel(0, delta_y)
-        end
+        move_over_2d_plot(relative_x: 0.5)
+        browser_mouse.wheel(0, delta_y)
       end
 
       def page_scroll_position
@@ -118,11 +101,16 @@ module PageObjects
       end
 
       def scroll_outside_plot
-        page.driver.with_playwright_page do |browser_page|
-          viewport_width = browser_page.evaluate("window.innerWidth")
-          browser_page.mouse.move(viewport_width - 40, 500)
-          browser_page.mouse.wheel(0, 300)
-        end
+        leave_plot
+        browser_mouse.wheel(0, 300)
+      end
+
+      private
+
+      def browser_mouse
+        return page.driver.with_browser_page(&:mouse) if page.driver.respond_to?(:with_browser_page)
+
+        page.driver.with_playwright_page(&:mouse)
       end
     end
   end
