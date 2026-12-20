@@ -1,3 +1,6 @@
+> [!NOTE]
+> We don’t accept pull requests. To report a problem or request a feature, please [open a GitHub issue](https://github.com/merefield/discourse-chatbot/issues/new).
+
 # discourse-chatbot
 
 This README is the canonical reference for installing, configuring, operating, and troubleshooting Chatbot.
