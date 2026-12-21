@@ -576,6 +576,10 @@ Leave a custom URL blank to use Chatbot's built-in official endpoint for the sel
 
 For OpenAI replies, GPT-6.3 Astra is opt-in and its lowest supported reasoning effort is `low`. When selected on the official endpoint, Chatbot sends `low` for a saved `none` or `minimal` without changing the saved setting.
 
+### Retired OpenAI reply and vision selections
+
+OpenAI [shut down `gpt-5`, `gpt-5-pro`, `gpt-5-mini`, and `gpt-5-nano`](https://developers.openai.com/api/docs/deprecations) on 11 December 2026. If your site saved one of these IDs, choose and save a supported model in each affected OpenAI reply selector (low, medium, or high trust) and separately in `chatbot_open_ai_vision_model` if affected. Test replies and the Vision tool independently after changing their settings. Upgrading removes the old choices but does not rewrite saved settings, change defaults, or touch custom model names or endpoints.
+
 ### Retired OpenAI image selections
 
 OpenAI [shut down `gpt-image-1.5` and `gpt-image-1-mini`](https://developers.openai.com/api/docs/deprecations) on 1 December 2026. If your site saved either model for OpenAI image generation and editing, choose and save a supported model such as `gpt-image-2.6-sunburst` or `gpt-image-2.6-flare` in `chatbot_support_picture_creation_model`. Upgrading removes the old options from the dropdown but does not rewrite saved settings. Custom model names and endpoints are unchanged.

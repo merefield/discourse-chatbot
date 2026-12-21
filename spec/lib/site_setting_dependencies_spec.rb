@@ -219,10 +219,6 @@ RSpec.describe SiteSetting do
         gpt-5.2
         gpt-5.2-pro
         gpt-5.1
-        gpt-5
-        gpt-5-pro
-        gpt-5-mini
-        gpt-5-nano
         gpt-4.1
         gpt-4.1-mini
       ],
@@ -255,6 +251,7 @@ RSpec.describe SiteSetting do
     expect(model_choices.call(:chatbot_google_gemini_model_high_trust)).to eq(
       %w[
         gemini-4-carbon
+        gemini-helium
         gemini-4-neon
         gemini-4-hydrogen
         gemini-4-argon

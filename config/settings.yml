@@ -171,10 +171,6 @@ plugins:
       - gpt-5.2
       - gpt-5.2-pro
       - gpt-5.1
-      - gpt-5
-      - gpt-5-pro
-      - gpt-5-mini
-      - gpt-5-nano
       - gpt-4.1
       - gpt-4.1-mini
     depends_on:
@@ -209,6 +205,7 @@ plugins:
     default: gemini-3.8-flash
     choices: &chatbot_google_gemini_models
       - gemini-4-carbon
+      - gemini-helium
       - gemini-4-neon
       - gemini-4-hydrogen
       - gemini-4-argon
@@ -965,10 +962,6 @@ plugins:
       - gpt-5.2
       - gpt-5.2-pro
       - gpt-5.1
-      - gpt-5
-      - gpt-5-pro
-      - gpt-5-mini
-      - gpt-5-nano
       - gpt-4.1
       - gpt-4.1-mini
     depends_on:
