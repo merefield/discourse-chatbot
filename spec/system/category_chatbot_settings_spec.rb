@@ -7,25 +7,25 @@ RSpec.describe DiscourseChatbot do
   fab!(:category, :category_with_definition)
 
   let(:category_page) { PageObjects::Pages::Category.new }
+  let(:form) { PageObjects::Components::FormKit.new(".form-kit") }
+  let(:changes_banner) { PageObjects::Components::DFloatingControlBar.new }
 
   before do
     SiteSetting.chatbot_enabled = true
-    SiteSetting.enable_simplified_category_creation = true
-
     sign_in(admin)
   end
 
-  it "saves chatbot custom fields from the simplified category settings form" do
+  it "saves the category-specific Chatbot prompt" do
+    field_name = "custom_fields.chatbot_auto_response_additional_prompt"
+    prompt = "Use the category-specific response tone."
+
     category_page.visit_settings(category)
+    form.field(field_name).fill_in(prompt)
+    changes_banner.click_save
+    expect(changes_banner).to be_hidden
 
-    find(
-      ".form-kit__field[data-name='custom_fields.chatbot_auto_response_additional_prompt']",
-    ).find(".form-kit__control-textarea").fill_in(with: "Use the category-specific response tone.")
-
-    category_page.save_settings
-
-    expect(category.reload.custom_fields["chatbot_auto_response_additional_prompt"]).to eq(
-      "Use the category-specific response tone.",
-    )
+    page.refresh
+    expect(form.field(field_name)).to have_value(prompt)
+    expect(category.reload.custom_fields["chatbot_auto_response_additional_prompt"]).to eq(prompt)
   end
 end
