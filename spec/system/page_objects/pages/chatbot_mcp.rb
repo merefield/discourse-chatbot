@@ -78,6 +78,18 @@ module PageObjects
         PageObjects::Components::FormKit.new(".chatbot-mcp__binding-form")
       end
 
+      def choose_binding_value(name, value)
+        field = binding_form.field(name)
+        return field.select(value) if field.component["data-control-type"] != "custom"
+
+        # The legacy custom FormKit helper selects by label. Our model stores stable IDs.
+        id = field.component.find(".multi-select")["id"]
+        picker = PageObjects::Components::SelectKit.new("##{id}")
+        picker.expand
+        picker.select_row_by_value(value)
+        picker.collapse
+      end
+
       def preview
         find(".chatbot-mcp__preview").click
       end

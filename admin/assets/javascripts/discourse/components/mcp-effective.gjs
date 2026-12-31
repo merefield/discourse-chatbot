@@ -6,6 +6,7 @@ import Form from "discourse/components/form";
 import { popupAjaxError } from "discourse/lib/ajax-error";
 import { eq } from "discourse/truth-helpers";
 import { i18n } from "discourse-i18n";
+import McpSelect from "discourse/plugins/discourse-chatbot/discourse/components/mcp-select";
 import {
   options,
   request,
@@ -64,45 +65,37 @@ export default class McpEffective extends Component {
           >
             <field.Control />
           </form.Field>
-          <form.Field
+          <McpSelect
+            @form={{form}}
             @name="band"
             @title={{i18n "chatbot.mcp.band"}}
-            @type="select"
             @validation="required"
-            as |field|
-          >
-            <field.Control @options={{this.bands}} />
-          </form.Field>
-          <form.Field
+            @options={{this.bands}}
+          />
+          <McpSelect
+            @form={{form}}
             @name="kind"
             @title={{i18n "chatbot.mcp.kind"}}
-            @type="select"
             @validation="required"
-            as |field|
-          >
-            <field.Control @options={{this.kinds}} />
-          </form.Field>
+            @options={{this.kinds}}
+          />
           {{#if (eq values.kind "topic")}}
-            <form.Field
+            <McpSelect
+              @form={{form}}
               @name="category_id"
               @title={{i18n "chatbot.mcp.category_id"}}
-              @type="category-chooser"
+              @category={{true}}
               @validation="required"
-              as |field|
-            >
-              <field.Control />
-            </form.Field>
+            />
           {{/if}}
           {{#if (eq values.kind "channel")}}
-            <form.Field
+            <McpSelect
+              @form={{form}}
               @name="channel_id"
               @title={{i18n "chatbot.mcp.channel_id"}}
-              @type="select"
               @validation="required"
-              as |field|
-            >
-              <field.Control @options={{@model.channels}} />
-            </form.Field>
+              @options={{@model.channels}}
+            />
           {{/if}}
           <form.Field
             @name="query"

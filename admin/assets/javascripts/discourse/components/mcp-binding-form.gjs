@@ -8,6 +8,7 @@ import Form from "discourse/components/form";
 import { extractError } from "discourse/lib/ajax-error";
 import DButton from "discourse/ui-kit/d-button";
 import { i18n } from "discourse-i18n";
+import McpSelect from "discourse/plugins/discourse-chatbot/discourse/components/mcp-select";
 import {
   fieldsFor,
   formatJson,
@@ -203,39 +204,35 @@ export default class McpBindingForm extends Component {
             </form.Field>
           </form.Fieldset>
           <form.Fieldset @title={{i18n "chatbot.mcp.audience"}}>
-            <form.Field
+            <McpSelect
+              @form={{form}}
               @name="bands"
               @title={{i18n "chatbot.mcp.bands"}}
-              @type="select"
-              as |field|
-            >
-              <field.Control @multiple={{true}} @options={{this.bands}} />
-            </form.Field>
-            <form.Field
+              @multiple={{true}}
+              @options={{this.bands}}
+            />
+            <McpSelect
+              @form={{form}}
               @name="category_ids"
               @title={{i18n "chatbot.mcp.category_ids"}}
-              @type="category-chooser"
-              as |field|
-            >
-              <field.Control @multiple={{true}} />
-            </form.Field>
-            <form.Field
+              @category={{true}}
+              @multiple={{true}}
+            />
+            <McpSelect
+              @form={{form}}
               @name="channel_ids"
               @title={{i18n "chatbot.mcp.channel_ids"}}
-              @type="select"
-              as |field|
-            >
-              <field.Control @multiple={{true}} @options={{@model.channels}} />
-            </form.Field>
-            <form.Field
+              @multiple={{true}}
+              @options={{@model.channels}}
+            />
+            <McpSelect
+              @form={{form}}
               @name="group_ids"
               @title={{i18n "chatbot.mcp.group_ids"}}
-              @type="select"
               @description={{i18n "chatbot.mcp.group_ids_help"}}
-              as |field|
-            >
-              <field.Control @multiple={{true}} @options={{@model.groups}} />
-            </form.Field>
+              @multiple={{true}}
+              @options={{@model.groups}}
+            />
             <form.Field
               @name="public_data"
               @title={{i18n "chatbot.mcp.public_data"}}
@@ -263,14 +260,13 @@ export default class McpBindingForm extends Component {
             </form.Field>
           </form.Fieldset>
           <form.Fieldset @title={{i18n "chatbot.mcp.input"}}>
-            <form.Field
+            <McpSelect
+              @form={{form}}
               @name="exposed_inputs"
               @title={{i18n "chatbot.mcp.exposed_inputs"}}
-              @type="select"
-              as |field|
-            >
-              <field.Control @multiple={{true}} @options={{this.fields}} />
-            </form.Field>
+              @multiple={{true}}
+              @options={{this.fields}}
+            />
             <form.Field
               @name="allow_prefetch"
               @title={{i18n "chatbot.mcp.prefetch"}}

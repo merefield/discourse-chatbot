@@ -6,6 +6,7 @@ import Form from "discourse/components/form";
 import { popupAjaxError } from "discourse/lib/ajax-error";
 import { eq } from "discourse/truth-helpers";
 import { i18n } from "discourse-i18n";
+import McpSelect from "discourse/plugins/discourse-chatbot/discourse/components/mcp-select";
 import {
   options,
   request,
@@ -91,15 +92,13 @@ export default class McpServerForm extends Component {
           >
             <field.Control max="15" min="1" />
           </form.Field>
-          <form.Field
+          <McpSelect
+            @form={{form}}
             @name="auth_mode"
             @title={{i18n "chatbot.mcp.auth_mode"}}
-            @type="select"
             @validation="required"
-            as |field|
-          >
-            <field.Control @options={{this.authModes}} />
-          </form.Field>
+            @options={{this.authModes}}
+          />
           {{#if (eq values.auth_mode "header")}}
             <form.Field
               @name="header_name"

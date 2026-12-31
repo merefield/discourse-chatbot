@@ -46,10 +46,10 @@ RSpec.describe "Chatbot MCP administration" do
     form = dashboard.binding_form
     form.field("local_name").fill_in("mcp_manuals")
     form.field("purpose").fill_in("Find installation instructions")
-    form.field("bands").select("low")
-    form.field("category_ids").select(category.id)
+    dashboard.choose_binding_value("bands", "low")
+    dashboard.choose_binding_value("category_ids", category.id)
     form.field("public_data").check
-    form.field("exposed_inputs").select("term")
+    dashboard.choose_binding_value("exposed_inputs", "term")
     server.tools.first.input_schema["properties"].keys.each_with_index do |name, index|
       next if name == "term"
       form.field("fixed_#{index}").fill_in(name == "collections" ? '["manuals"]' : "false")
@@ -78,10 +78,10 @@ RSpec.describe "Chatbot MCP administration" do
     form = dashboard.binding_form
     form.field("local_name").fill_in(name)
     form.field("purpose").fill_in("Find documentation for #{name}")
-    %w[low medium high].each { |band| form.field("bands").select(band) }
-    categories.each { |area| form.field("category_ids").select(area.id) }
+    %w[low medium high].each { |band| dashboard.choose_binding_value("bands", band) }
+    categories.each { |area| dashboard.choose_binding_value("category_ids", area.id) }
     if group
-      form.field("group_ids").select(group.id)
+      dashboard.choose_binding_value("group_ids", group.id)
     else
       form.field("public_data").check
     end
@@ -94,7 +94,7 @@ RSpec.describe "Chatbot MCP administration" do
         if fixed.key?(field)
           form.field("fixed_#{index}").fill_in(fixed.fetch(field).to_json)
         else
-          form.field("exposed_inputs").select(field)
+          dashboard.choose_binding_value("exposed_inputs", field)
         end
       end
     paths =

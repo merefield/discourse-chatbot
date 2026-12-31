@@ -10,6 +10,7 @@ import { and, not } from "discourse/truth-helpers";
 import DButton from "discourse/ui-kit/d-button";
 import DPageSubheader from "discourse/ui-kit/d-page-subheader";
 import { i18n } from "discourse-i18n";
+import McpSelect from "discourse/plugins/discourse-chatbot/discourse/components/mcp-select";
 import McpTest from "discourse/plugins/discourse-chatbot/discourse/components/mcp-test";
 import {
   fieldsFor,
@@ -159,15 +160,13 @@ export default class McpCatalogue extends Component {
       >
         <field.Control />
       </form.Field>
-      <form.Field
+      <McpSelect
+        @form={{form}}
         @name="filter"
         @title={{i18n "chatbot.mcp.filter"}}
-        @type="select"
         @validation="required"
-        as |field|
-      >
-        <field.Control @options={{this.filters}} />
-      </form.Field>
+        @options={{this.filters}}
+      />
       <form.Submit @label="chatbot.mcp.apply_filter" />
     </Form>
     <div class="chatbot-mcp__actions">

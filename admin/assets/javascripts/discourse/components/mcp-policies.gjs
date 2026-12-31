@@ -7,6 +7,7 @@ import Form from "discourse/components/form";
 import { popupAjaxError } from "discourse/lib/ajax-error";
 import DButton from "discourse/ui-kit/d-button";
 import { i18n } from "discourse-i18n";
+import McpSelect from "discourse/plugins/discourse-chatbot/discourse/components/mcp-select";
 import {
   options,
   request,
@@ -118,32 +119,26 @@ export default class McpPolicies extends Component {
           @onSubmit={{this.save}}
           as |form|
         >
-          <form.Field
+          <McpSelect
+            @form={{form}}
             @name="category_id"
             @title={{i18n "chatbot.mcp.category_policy"}}
-            @type="category-chooser"
-            as |field|
-          >
-            <field.Control />
-          </form.Field>
-          <form.Field
+            @category={{true}}
+          />
+          <McpSelect
+            @form={{form}}
             @name="target"
             @title={{i18n "chatbot.mcp.target"}}
-            @type="select"
             @validation="required"
-            as |field|
-          >
-            <field.Control @options={{this.targets}} />
-          </form.Field>
-          <form.Field
+            @options={{this.targets}}
+          />
+          <McpSelect
+            @form={{form}}
             @name="mode"
             @title={{i18n "chatbot.mcp.mode"}}
-            @type="select"
             @validation="required"
-            as |field|
-          >
-            <field.Control @options={{this.modes}} />
-          </form.Field>
+            @options={{this.modes}}
+          />
           <form.Submit @label="chatbot.mcp.save_policy" />
         </Form>
       </:content>
