@@ -60,32 +60,8 @@ module DiscourseChatbot
       end
 
       def effective
-        opts = params.permit(:user_id, :band, :kind, :category_id, :channel_id, :query)
-        actor = User.find_by(id: opts[:user_id])
-        actor = User.find_by(username_lower: params[:username].to_s.downcase) if params[
-          :username
-        ].present?
-        raise Error, :invalid_audience if params[:username].present? && !actor
-        channel = ::Chat::Channel.find(opts[:channel_id]) if opts[:kind] == "channel"
-        category = channel ? channel.chatable : Category.find_by(id: opts[:category_id])
-        audience =
-          Audience.new(
-            user: actor,
-            band: actor ? EventEvaluation.new.trust_level(actor.id) : opts[:band],
-            kind: opts[:kind],
-            category: category,
-            target: channel&.id,
-            query: opts[:query].to_s.first(4000),
-          )
-        list = CandidateList.new(audience, Binding.reserved_names)
-        render json: {
-                 band: audience.band,
-                 selected: list.selected.map(&:local_name),
-                 excluded: list.reasons,
-                 required: list.required_name,
-                 missing_requirement: list.missing_requirement?,
-                 tokens: list.definition_tokens,
-               }
+        opts = params.permit(:user_id, :username, :band, :kind, :category_id, :channel_id, :query)
+        render json: Preview.new(opts).effective
       end
 
       private

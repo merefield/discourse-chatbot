@@ -14,10 +14,12 @@ RSpec.describe "Chatbot MCP administration" do
   let(:root) { "/chatbot/admin/mcp" }
   let(:server) { publish_server(tools: [definition, definition("fetch")]) }
   let(:tool) { server.tools.find_by!(remote_name: "search") }
-  let(:binding_params) do
+  let(:binding_params) { default_params_for(tool) }
+
+  def default_params_for(remote)
     {
       binding: {
-        tool_id: tool.id,
+        tool_id: remote.id,
         local_name: "mcp_help",
         purpose: "Find a guide",
         enabled: true,
@@ -27,7 +29,7 @@ RSpec.describe "Chatbot MCP administration" do
         exposed_inputs: ["query"],
       },
       reviewed: true,
-      fingerprint: tool.fingerprint,
+      fingerprint: remote.fingerprint,
     }
   end
 
@@ -213,6 +215,244 @@ RSpec.describe "Chatbot MCP administration" do
       delete "#{root}/bindings/#{binding.id}.json"
       expect(response.status).to eq(204)
       expect(tool.bindings.reload).to be_empty
+    end
+  end
+
+  describe "the two-server configuration" do
+    before { sign_in(admin) }
+
+    def approve_binding(remote, name, **fields)
+      options = default_params_for(remote)
+      options[:binding].merge!(tool_id: remote.id, local_name: name, **fields)
+      post "#{root}/bindings.json", params: options, as: :json
+      expect(response.status).to eq(201)
+      response.parsed_body.fetch("id")
+    end
+
+    def preview(category, **who)
+      post "#{root}/effective.json",
+           params: {
+             kind: "topic",
+             category_id: category.id,
+             **who,
+           },
+           as: :json
+      expect(response.status).to eq(200)
+      response.parsed_body
+    end
+
+    it "keeps two aliases and their document filters independent of server names and roles" do
+      SiteSetting.chatbot_high_trust_groups = support.id.to_s
+      support.add(admin)
+      other =
+        publish_server(
+          name: "B",
+          endpoint: "https://b.example.org/tools/mcp/",
+          tools: [second_definition],
+        )
+      product = Fabricate(:category)
+      restricted = Fabricate(:private_category, group: support)
+      approve_binding(
+        tool,
+        "mcp_help",
+        result_mapping: {
+          collection: "matches",
+          text: "excerpt",
+          title: "heading",
+          url: "href",
+        },
+      )
+      shared = {
+        exposed_inputs: ["term"],
+        result_mapping: {
+          collection: "data.items",
+          title: "label",
+          text: "passage",
+          url: "source.link",
+        },
+      }
+      target =
+        approve_binding(
+          other.tools.first,
+          "mcp_manuals",
+          **shared,
+          category_ids: [product.id],
+          purpose: "Search product manuals",
+          fixed_arguments: {
+            collections: ["manuals"],
+            include_archived: false,
+          },
+        )
+      staff =
+        approve_binding(
+          other.tools.first,
+          "mcp_policies",
+          **shared,
+          category_ids: [product.id, restricted.id],
+          public_data: false,
+          group_ids: [support.id],
+          purpose: "Search warranty policies",
+          fixed_arguments: {
+            collections: ["policies"],
+            include_archived: false,
+          },
+        )
+      post "#{root}/policies.json",
+           params: {
+             policy: {
+               category_id: product.id,
+               binding_id: target,
+               mode: "strict",
+             },
+           },
+           as: :json
+      expect(response.status).to eq(201)
+      policy = response.parsed_body.fetch("id")
+      expect(preview(area, band: "low")["selected"]).to eq(["mcp_help"])
+      expect(preview(product, band: "medium")).to include(
+        "selected" => ["mcp_manuals"],
+        "required" => "mcp_manuals",
+        "missing_requirement" => false,
+      )
+      public_preview = preview(product, username: admin.username)
+      expect(public_preview["selected"]).to eq(["mcp_manuals"])
+      expect(public_preview.dig("excluded", "mcp_policies")).to eq("audience")
+      expect(preview(restricted, username: admin.username)["selected"]).to eq(["mcp_policies"])
+      put "#{root}/servers/#{other.id}.json",
+          params: {
+            server: {
+              name: "Documentation",
+            },
+          },
+          as: :json
+      expect(response.status).to eq(200)
+      get "#{root}/servers/#{other.id}.json"
+      entries = response.parsed_body.dig("server", "bindings").index_by { |item| item["id"] }
+      expect(entries.dig(staff, "fixed_arguments")).to eq(
+        "collections" => ["policies"],
+        "include_archived" => false,
+      )
+      expect(entries.dig(target, "fixed_arguments", "collections")).to eq(["manuals"])
+      put "#{root}/bindings/#{target}.json", params: { binding: { enabled: false } }, as: :json
+      expect(preview(product, band: "high")["missing_requirement"]).to be(true)
+      delete "#{root}/policies/#{policy}.json"
+      expect(response.status).to eq(204)
+      delete "#{root}/servers/#{other.id}.json"
+      expect(response.status).to eq(204)
+      expect(DiscourseChatbot::Mcp::Binding.exists?(id: [staff, target])).to be(false)
+      expect(preview(area, band: "low")["selected"]).to eq(["mcp_help"])
+      expect(a_request(:post, server.endpoint)).to have_been_made.twice
+      expect(a_request(:post, other.endpoint)).to have_been_made.twice
+    end
+
+    it "reconfigures the schema, endpoint, mapping and input entirely through the admin API" do
+      path = "#{root}/servers/#{server.id}.json"
+      endpoint = "https://archive.example.org/v2/read"
+      changed = definition("find_records", field: "phrase")
+      numeric = definition("lookup_count", field: "index")
+      numeric["inputSchema"]["properties"]["index"] = { "type" => "integer" }
+      serve_catalogue(endpoint, tools: [changed, numeric]) do |request, params|
+        case params.fetch("name")
+        when "find_records"
+          expect(params.fetch("arguments")).to eq("phrase" => "history")
+          rpc_reply(
+            request,
+            {
+              structuredContent: {
+                entries: [
+                  {
+                    caption: "History",
+                    detail: "Short history",
+                    link: "https://archive.example.org/history",
+                  },
+                ],
+              },
+            },
+          )
+        when "lookup_count"
+          expect(params.fetch("arguments")).to eq("index" => 10)
+          rpc_reply(request, { content: [{ type: "text", text: "Ten items" }] })
+        else
+          raise "Unexpected remote tool"
+        end
+      end
+      put path, params: { server: { endpoint: endpoint } }, as: :json
+      expect(response.status).to eq(200)
+      server.reload
+      Jobs::ChatbotMcpRefresh.new.execute(
+        server_id: server.id,
+        generation: server.generation,
+        token: server.refresh_token,
+      )
+      get path
+      expect(response.parsed_body["tools"].pluck("remote_name")).to contain_exactly(
+        "find_records",
+        "lookup_count",
+      )
+      records =
+        approve_binding(
+          server.tools.find_by!(remote_name: "find_records"),
+          "read_archive",
+          exposed_inputs: ["phrase"],
+          result_mapping: {
+            collection: "entries",
+            title: "caption",
+            text: "detail",
+            url: "link",
+          },
+        )
+      number =
+        approve_binding(
+          server.tools.find_by!(remote_name: "lookup_count"),
+          "item_count",
+          exposed_inputs: ["index"],
+        )
+      [
+        [records, { phrase: "history" }, "Short history"],
+        [number, { index: 10 }, "Ten items"],
+      ].each do |id, input, text|
+        post "#{root}/bindings/#{id}/test.json", params: { sample_input: input }, as: :json
+        expect(response.status).to eq(202)
+        test_id = response.parsed_body.fetch("id")
+        Jobs::ChatbotMcpTest.new.execute(admin_id: admin.id, test_id: test_id)
+        get "#{root}/tests/#{test_id}.json"
+        expect(response.parsed_body.fetch("excerpt")).to include(text)
+      end
+      post "#{root}/bindings/#{number}/test.json",
+           params: {
+             sample_input: {
+               index: "10",
+             },
+           },
+           as: :json
+      expect(response.status).to eq(422)
+      expect(a_request(:post, endpoint)).to have_been_made.times(6)
+    end
+
+    it "previews the real local first-tool requirement and never calls a decision endpoint" do
+      SiteSetting.chatbot_tools_low_trust = "calculate"
+      SiteSetting.chatbot_decision_provider = "openai_decisions"
+      SiteSetting.chatbot_openai_decisions_key = SecureRandom.hex
+      SiteSetting.chatbot_system_one_tool_selection_enabled = true
+      post "#{root}/policies.json",
+           params: {
+             policy: {
+               category_id: area.id,
+               local_name: "calculate",
+               mode: "required",
+             },
+           },
+           as: :json
+      expect(response.status).to eq(201)
+      expect(preview(area, band: "low")).to include(
+        "local" => ["calculate"],
+        "required" => "calculate",
+        "missing_requirement" => false,
+        "selector" => true,
+      )
+      SiteSetting.chatbot_tools_low_trust = ""
+      expect(preview(area, band: "low")["missing_requirement"]).to be(true)
+      expect(WebMock).not_to have_requested(:post, "https://api.openai.com/v1/decisions")
     end
   end
 end

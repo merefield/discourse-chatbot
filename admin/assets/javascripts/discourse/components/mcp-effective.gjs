@@ -7,7 +7,6 @@ import { popupAjaxError } from "discourse/lib/ajax-error";
 import { eq } from "discourse/truth-helpers";
 import { i18n } from "discourse-i18n";
 import {
-  formatJson,
   options,
   request,
 } from "discourse/plugins/discourse-chatbot/discourse/lib/chatbot-mcp";
@@ -18,6 +17,22 @@ export default class McpEffective extends Component {
   bands = options(["low", "medium", "high"]);
   data = { kind: "topic", band: "low" };
   kinds = options(["topic", "channel", "pm", "dm"]);
+
+  get exclusions() {
+    return Object.entries(this.preview.excluded).map(([name, reason]) => ({
+      name,
+      message: i18n(`chatbot.mcp.exclusions.${reason}`),
+    }));
+  }
+
+  get summary() {
+    const { band, selected, tokens } = this.preview;
+    return i18n("chatbot.mcp.preview_summary", {
+      band: band ? i18n(`chatbot.mcp.${band}`) : i18n("chatbot.mcp.none"),
+      total: selected.length,
+      tokens,
+    });
+  }
 
   @action
   async show(data) {
@@ -35,7 +50,12 @@ export default class McpEffective extends Component {
       @heading="chatbot.mcp.effective"
     >
       <:content>
-        <Form @data={{this.data}} @onSubmit={{this.show}} as |form values|>
+        <Form
+          class="chatbot-mcp__audience"
+          @data={{this.data}}
+          @onSubmit={{this.show}}
+          as |form values|
+        >
           <form.Field
             @name="username"
             @title={{i18n "chatbot.mcp.username"}}
@@ -95,9 +115,57 @@ export default class McpEffective extends Component {
           <form.Submit @label="chatbot.mcp.preview_audience" />
         </Form>
         {{#if this.preview}}
-          <pre aria-live="polite" class="chatbot-mcp__effective">{{formatJson
-              this.preview
-            }}</pre>
+          <section aria-live="polite" class="chatbot-mcp__effective">
+            <p>{{this.summary}}</p>
+            {{#if this.preview.required}}
+              <p
+                class={{if
+                  this.preview.missing_requirement
+                  "alert alert-error"
+                }}
+              >
+                {{i18n
+                  (if
+                    this.preview.missing_requirement
+                    "chatbot.mcp.missing_requirement"
+                    "chatbot.mcp.first_lookup"
+                  )
+                  name=this.preview.required
+                }}
+              </p>
+            {{/if}}
+            <h4>{{i18n "chatbot.mcp.eligible"}}</h4>
+            <ul class="chatbot-mcp__eligible">
+              {{#each this.preview.selected as |name|}}
+                <li><code>{{name}}</code></li>
+              {{else}}
+                <li>{{i18n "chatbot.mcp.none"}}</li>
+              {{/each}}
+            </ul>
+            {{#if this.preview.local.length}}
+              <h4>{{i18n "chatbot.mcp.local"}}</h4>
+              <ul>
+                {{#each this.preview.local as |name|}}
+                  <li><code>{{name}}</code></li>
+                {{/each}}
+              </ul>
+            {{/if}}
+            {{#if this.exclusions.length}}
+              <h4>{{i18n "chatbot.mcp.excluded"}}</h4>
+              <ul class="chatbot-mcp__excluded">
+                {{#each this.exclusions as |entry|}}
+                  <li><code>{{entry.name}}</code> · {{entry.message}}</li>
+                {{/each}}
+              </ul>
+            {{/if}}
+            <p>{{i18n
+                (if
+                  this.preview.selector
+                  "chatbot.mcp.selector_active"
+                  "chatbot.mcp.selector_local"
+                )
+              }}</p>
+          </section>
         {{/if}}
       </:content>
     </AdminConfigAreaCard>

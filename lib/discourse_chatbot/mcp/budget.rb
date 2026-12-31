@@ -12,7 +12,9 @@ module DiscourseChatbot
       end
 
       def self.definition_cost(definition)
-        tokens(type: "function", function: definition) + 1
+        chat = tokens(type: "function", function: definition)
+        responses = tokens(definition.merge(type: "function", strict: false))
+        [chat, responses].max + 1
       end
 
       def initialize

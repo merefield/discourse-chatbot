@@ -5,6 +5,7 @@ import pretender, { response } from "discourse/tests/helpers/create-pretender";
 import formKit from "discourse/tests/helpers/form-kit-helper";
 import { i18n } from "discourse-i18n";
 import McpBindingForm from "discourse/plugins/discourse-chatbot/discourse/components/mcp-binding-form";
+import McpEffective from "discourse/plugins/discourse-chatbot/discourse/components/mcp-effective";
 import McpServerForm from "discourse/plugins/discourse-chatbot/discourse/components/mcp-server-form";
 import McpTest from "discourse/plugins/discourse-chatbot/discourse/components/mcp-test";
 
@@ -73,6 +74,35 @@ module("Integration | Component | Chatbot MCP", function (hooks) {
     await click(".chatbot-mcp__preview");
     assert.dom(".chatbot-mcp__definition").doesNotExist();
     assert.dom(".alert-error").hasText(i18n("chatbot.mcp.invalid_json"));
+  });
+
+  test("eligibility names the first lookup and explains the private tool exclusion", async function (assert) {
+    const model = { channels: [] };
+    pretender.post("/chatbot/admin/mcp/effective.json", () =>
+      response({
+        band: "high",
+        required: "mcp_manuals",
+        selected: ["mcp_manuals"],
+        local: ["calculate"],
+        tokens: 81,
+        selector: false,
+        excluded: { mcp_policies: "audience" },
+      })
+    );
+    await render(<template><McpEffective @model={{model}} /></template>);
+    const form = formKit();
+    await form.field("kind").select("pm");
+    await form.submit();
+    assert.dom(".chatbot-mcp__eligible").includesText("mcp_manuals");
+    assert.dom(".chatbot-mcp__eligible").doesNotIncludeText("mcp_policies");
+    assert
+      .dom(".chatbot-mcp__excluded")
+      .includesText(i18n("chatbot.mcp.exclusions.audience"));
+    assert.dom(".chatbot-mcp__effective").includesText("calculate");
+    assert.dom(".chatbot-mcp__effective").includesText("81");
+    assert
+      .dom(".chatbot-mcp__effective")
+      .includesText(i18n("chatbot.mcp.selector_local"));
   });
 
   test("the saved secret is not displayed and clearing can be requested separately", async function (assert) {

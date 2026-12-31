@@ -1979,6 +1979,12 @@ describe ::DiscourseChatbot::Bot, "#merge_tools" do
 
   before { ::DiscourseChatbot::Tool.stubs(:descendants).returns(extension_tool_classes) }
 
+  after do
+    extension_tool_classes.each do |klass|
+      klass.define_singleton_method(:available?) { |_opts| false }
+    end
+  end
+
   let(:enable_tools) do
     ->(*tool_names) { SiteSetting.chatbot_tools_low_trust = tool_names.join("|") }
   end

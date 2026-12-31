@@ -71,4 +71,104 @@ RSpec.describe "Chatbot MCP administration" do
     expect(binding.category_ids).to eq([category.id])
     expect(binding.fixed_arguments).to eq("collections" => ["manuals"], "include_archived" => false)
   end
+
+  def publish_lookup(server, name, categories, fixed: {}, group: nil)
+    dashboard.open.manage_tools(server)
+    dashboard.add_binding("search")
+    form = dashboard.binding_form
+    form.field("local_name").fill_in(name)
+    form.field("purpose").fill_in("Find documentation for #{name}")
+    %w[low medium high].each { |band| form.field("bands").select(band) }
+    categories.each { |area| form.field("category_ids").select(area.id) }
+    if group
+      form.field("group_ids").select(group.id)
+    else
+      form.field("public_data").check
+    end
+    tool = server.tools.find_by!(remote_name: "search")
+    tool
+      .input_schema
+      .fetch("properties")
+      .keys
+      .each_with_index do |field, index|
+        if fixed.key?(field)
+          form.field("fixed_#{index}").fill_in(fixed.fetch(field).to_json)
+        else
+          form.field("exposed_inputs").select(field)
+        end
+      end
+    paths =
+      fixed.empty? ? %w[matches heading excerpt href] : %w[data.items label passage source.link]
+    %w[collection title text url].zip(paths).each { |field, path| form.field(field).fill_in(path) }
+    form.field("reviewed").check
+    form.field("enabled").check
+    form.submit
+    expect(dashboard).to have_binding(name)
+  end
+
+  it "publishes separate uses of two search tools and previews a member in public and restricted areas" do
+    support = Fabricate(:group)
+    support.add(admin)
+    SiteSetting.chatbot_high_trust_groups = support.id.to_s
+    product = Fabricate(:category_with_definition)
+    restricted = Fabricate(:private_category, group: support)
+    first =
+      publish_server(
+        name: "Help centre",
+        endpoint: "https://a.example.org/mcp",
+        tools: [definition, definition("fetch")],
+      )
+    second =
+      publish_server(
+        name: "Library",
+        endpoint: "https://b.example.org/tools/mcp/",
+        tools: [second_definition],
+      )
+    publish_lookup(first, "mcp_help", [category])
+    publish_lookup(
+      second,
+      "mcp_manuals",
+      [product],
+      fixed: {
+        "collections" => ["manuals"],
+        "include_archived" => false,
+      },
+    )
+    publish_lookup(
+      second,
+      "mcp_policies",
+      [product, restricted],
+      fixed: {
+        "collections" => ["policies"],
+        "include_archived" => false,
+      },
+      group: support,
+    )
+    dashboard.open
+    policy = dashboard.policy_form
+    dashboard.choose_category(policy, product)
+    policy.field("target").select(second.bindings.find_by!(local_name: "mcp_manuals").id.to_s)
+    policy.field("mode").select("strict")
+    policy.submit
+    wait_for do
+      DiscourseChatbot::Mcp::Policy.where(category_id: product.id, mode: "strict").exists?
+    end
+    dashboard.open
+    form = dashboard.audience_form
+    form.field("username").fill_in(admin.username)
+    dashboard.choose_category(form, product)
+    form.submit
+    expect(dashboard).to have_first_lookup("mcp_manuals")
+    expect(dashboard).to have_eligible_tool("mcp_manuals")
+    expect(dashboard).to have_excluded_tool("mcp_policies")
+    dashboard.choose_category(form, restricted)
+    form.submit
+    expect(dashboard).to have_eligible_tool("mcp_policies")
+    expect(dashboard).to have_excluded_tool("mcp_manuals")
+    expect(first.bindings.pluck(:local_name)).to eq(["mcp_help"])
+    expect(second.bindings.pluck(:fixed_arguments)).to contain_exactly(
+      { "collections" => ["manuals"], "include_archived" => false },
+      { "collections" => ["policies"], "include_archived" => false },
+    )
+  end
 end

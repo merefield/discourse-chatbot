@@ -14,6 +14,7 @@ import {
 
 export default class McpPolicies extends Component {
   @service dialog;
+  @service site;
 
   data = { mode: "required" };
   modes = options(["required", "strict"]);
@@ -22,7 +23,9 @@ export default class McpPolicies extends Component {
     return [
       ...this.args.model.servers.flatMap((server) =>
         server.bindings
-          .filter((binding) => binding.approved && binding.enabled)
+          .filter(
+            (binding) => server.enabled && binding.approved && binding.enabled
+          )
           .map((binding) => ({
             id: String(binding.id),
             name: binding.local_name,
@@ -44,7 +47,12 @@ export default class McpPolicies extends Component {
           this.targets.find((item) => item.id === String(policy.binding_id))
             ?.name ||
           i18n("chatbot.mcp.status.disabled"),
-        area: policy.category_id || i18n("chatbot.mcp.all"),
+        area:
+          this.site.categories.find(
+            (category) => category.id === policy.category_id
+          )?.name ||
+          policy.category_id ||
+          i18n("chatbot.mcp.all"),
         mode: i18n(`chatbot.mcp.${policy.mode}`),
       }),
     }));
@@ -67,7 +75,7 @@ export default class McpPolicies extends Component {
 
   @action
   async save({ category_id, target, mode }) {
-    const category = category_id || 0;
+    const category = Number(category_id || 0);
     const existing = this.rules.find((rule) => rule.category_id === category);
     const local = target.startsWith("local:");
     try {
@@ -104,7 +112,12 @@ export default class McpPolicies extends Component {
             />
           </div>
         {{/each}}
-        <Form @data={{this.data}} @onSubmit={{this.save}} as |form|>
+        <Form
+          class="chatbot-mcp__policy"
+          @data={{this.data}}
+          @onSubmit={{this.save}}
+          as |form|
+        >
           <form.Field
             @name="category_id"
             @title={{i18n "chatbot.mcp.category_policy"}}

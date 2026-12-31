@@ -157,6 +157,12 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
       model({ "mcp_help" => { query: "setup" }, "mcp_manuals" => { term: "product" } }, reply_text)
       result = answer
       expect(names(requests.first)).to contain_exactly("calculate", "mcp_help", "mcp_manuals")
+      if requests.first.key?("input")
+        remote, local =
+          requests.first["tools"].partition { |item| item["name"].start_with?("mcp_") }
+        expect(remote.pluck("strict")).to eq([false, false])
+        expect(local.first).not_to have_key("strict")
+      end
       expect(requests.first["tools"].to_json).not_to include(
         "include_archived",
         "collections",
@@ -513,7 +519,7 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
         SiteSetting.chatbot_open_ai_model_low_trust = "gpt-6-sol"
         SiteSetting.chatbot_system_one_tool_selection_mode = "restrict_calls"
         SiteSetting.chatbot_mcp_selector_characters = 128
-        %w[other reference].each do |name|
+        %w[other_lookup second_lookup].each do |name|
           bind_tool(help.tool, local_name: name, category_ids: [area.id], purpose: "Retrieve " * 18)
         end
         model(

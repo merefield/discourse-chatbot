@@ -210,7 +210,8 @@ module DiscourseChatbot
         return { "chat" => 0, "responses" => 0 } if definitions.empty?
         {
           "chat" => Budget.tokens(definitions.map { |item| { type: "function", function: item } }),
-          "responses" => Budget.tokens(definitions.map { |item| item.merge(type: "function") }),
+          "responses" =>
+            Budget.tokens(definitions.map { |item| item.merge(type: "function", strict: false) }),
         }
       end
 

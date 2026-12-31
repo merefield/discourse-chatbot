@@ -26,12 +26,22 @@ function timeLabel(value) {
   return value ? new Date(value).toLocaleString() : i18n("chatbot.mcp.none");
 }
 
-function scopeLabel(binding) {
+function names(ids, records) {
+  return (
+    ids
+      .map((id) => records.find((record) => record.id === id)?.name ?? id)
+      .join(", ") || "–"
+  );
+}
+
+function scopeLabel(binding, model, categories) {
   return i18n("chatbot.mcp.scope", {
-    bands: binding.bands.join(", "),
-    areas: binding.category_ids.join(", ") || "–",
-    channels: binding.channel_ids.join(", ") || "–",
-    groups: binding.group_ids.join(", ") || "–",
+    bands:
+      binding.bands.map((band) => i18n(`chatbot.mcp.${band}`)).join(", ") ||
+      "–",
+    areas: names(binding.category_ids, categories),
+    channels: names(binding.channel_ids, model.channels),
+    groups: names(binding.group_ids, model.groups),
     pm: i18n(binding.allow_pm ? "yes" : "no"),
     dm: i18n(binding.allow_dm ? "yes" : "no"),
   });
@@ -40,6 +50,7 @@ function scopeLabel(binding) {
 export default class McpDashboard extends Component {
   @service dialog;
   @service router;
+  @service site;
 
   @tracked notice;
 
@@ -131,7 +142,11 @@ export default class McpDashboard extends Component {
           <p><strong>{{status server}}</strong> · {{server.endpoint}}</p>
           <p>{{i18n
               "chatbot.mcp.sync"
-              version=server.protocol_version
+              version=(if
+                server.protocol_version
+                server.protocol_version
+                (i18n "chatbot.mcp.none")
+              )
               last=(timeLabel server.synced_at)
               next=(timeLabel server.next_refresh_at)
             }}</p>
@@ -158,11 +173,11 @@ export default class McpDashboard extends Component {
             <p>
               <code>{{binding.local_name}}</code>
               {{if
-                (and binding.enabled binding.approved)
+                (and server.enabled binding.enabled binding.approved)
                 (i18n "chatbot.mcp.enabled")
                 (i18n "chatbot.mcp.status.disabled")
               }}
-              {{scopeLabel binding}}
+              {{scopeLabel binding @model this.site.categories}}
             </p>
           {{/each}}
           <div class="chatbot-mcp__actions">

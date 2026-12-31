@@ -36,12 +36,42 @@ module PageObjects
         page.has_css?("[role='status']", text: I18n.t("js.chatbot.mcp.queued", name: name))
       end
 
-      def manage_tools
-        click_link(I18n.t("js.chatbot.mcp.tools"))
+      def manage_tools(server = nil)
+        container = server ? find(".chatbot-mcp__server", text: server.name) : page
+        container.click_link(I18n.t("js.chatbot.mcp.tools"))
       end
 
-      def add_binding
-        find(".chatbot-mcp__add").click
+      def add_binding(name = nil)
+        container = name ? find("tbody .d-table__row", text: name) : page
+        container.find(".chatbot-mcp__add").click
+      end
+
+      def policy_form
+        PageObjects::Components::FormKit.new(".chatbot-mcp__policy")
+      end
+
+      def audience_form
+        PageObjects::Components::FormKit.new(".chatbot-mcp__audience")
+      end
+
+      def choose_category(form, category)
+        field = form.field("category_id")
+        within(form.component) { field.select(category.id) }
+      end
+
+      def has_eligible_tool?(name)
+        page.has_css?(".chatbot-mcp__eligible code", text: name)
+      end
+
+      def has_excluded_tool?(name)
+        page.has_css?(".chatbot-mcp__excluded code", text: name)
+      end
+
+      def has_first_lookup?(name)
+        page.has_css?(
+          ".chatbot-mcp__effective",
+          text: I18n.t("js.chatbot.mcp.first_lookup", name: name),
+        )
       end
 
       def binding_form

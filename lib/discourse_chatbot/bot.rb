@@ -161,7 +161,8 @@ module ::DiscourseChatbot
     end
 
     def responses_tools
-      @llm_client.responses_tools(@tool_definitions)
+      projected = @mcp ? @mcp.candidates.selected.map(&:local_name) : []
+      @llm_client.responses_tools(@tool_definitions, non_strict: projected)
     end
 
     def normalize_responses_response(response)
@@ -389,15 +390,15 @@ module ::DiscourseChatbot
       system_message_suffixes.join("  ")
     end
 
-    def merge_tools(opts)
+    def self.local_tools(opts, enabled_names = configured_tool_names(opts[:trust_level]))
       tools = []
-      tools << ::DiscourseChatbot::Tools::Calculator.new if tool_enabled?("calculate")
-      if tool_enabled?("plot_function") && SiteSetting.chatbot_function_plot_enabled
+      tools << ::DiscourseChatbot::Tools::Calculator.new if enabled_names.include?("calculate")
+      if enabled_names.include?("plot_function") && SiteSetting.chatbot_function_plot_enabled
         tools << ::DiscourseChatbot::Tools::FunctionPlot.new
       end
-      tools << ::DiscourseChatbot::Tools::Wikipedia.new if tool_enabled?("wikipedia")
+      tools << ::DiscourseChatbot::Tools::Wikipedia.new if enabled_names.include?("wikipedia")
 
-      if opts[:private] && tool_enabled?("user_information")
+      if opts[:private] && enabled_names.include?("user_information")
         start_length = tools.length
         UserField
           .where(editable: true)
@@ -426,36 +427,38 @@ module ::DiscourseChatbot
           end
       end
 
-      tools << ::DiscourseChatbot::Tools::RemainingQuota.new if tool_enabled?("remaining_bot_quota")
-      if tool_enabled?("local_forum_search") && SiteSetting.chatbot_embeddings_enabled
+      if enabled_names.include?("remaining_bot_quota")
+        tools << ::DiscourseChatbot::Tools::RemainingQuota.new
+      end
+      if enabled_names.include?("local_forum_search") && SiteSetting.chatbot_embeddings_enabled
         tools << ::DiscourseChatbot::Tools::ForumSearch.new
       end
-      tools << ::DiscourseChatbot::Tools::Vision.new if tool_enabled?("vision")
-      tools << ::DiscourseChatbot::Tools::Paint.new if tool_enabled?("paint_picture")
-      if tool_enabled?("paint_edit_picture") &&
+      tools << ::DiscourseChatbot::Tools::Vision.new if enabled_names.include?("vision")
+      tools << ::DiscourseChatbot::Tools::Paint.new if enabled_names.include?("paint_picture")
+      if enabled_names.include?("paint_edit_picture") &&
            ::DiscourseChatbot::Tools::Paint.image_edit_supported?
         tools << ::DiscourseChatbot::Tools::PaintEdit.new
       end
 
-      if tool_enabled?("escalate_to_staff") && opts[:private] &&
+      if enabled_names.include?("escalate_to_staff") && opts[:private] &&
            opts[:type] == ::DiscourseChatbot::MESSAGE
         tools << ::DiscourseChatbot::Tools::EscalateToStaff.new
       end
-      if tool_enabled?("news") && SiteSetting.chatbot_news_api_token.present?
+      if enabled_names.include?("news") && SiteSetting.chatbot_news_api_token.present?
         tools << ::DiscourseChatbot::Tools::News.new
       end
-      if tool_enabled?("web_crawler") &&
+      if enabled_names.include?("web_crawler") &&
            !(
              SiteSetting.chatbot_firecrawl_api_token.blank? &&
                SiteSetting.chatbot_jina_api_token.blank?
            )
         tools << ::DiscourseChatbot::Tools::WebCrawler.new
       end
-      if tool_enabled?("web_search") &&
+      if enabled_names.include?("web_search") &&
            !(SiteSetting.chatbot_serp_api_key.blank? && SiteSetting.chatbot_jina_api_token.blank?)
         tools << ::DiscourseChatbot::Tools::WebSearch.new
       end
-      if tool_enabled?("stock_data") && SiteSetting.chatbot_marketstack_key.present?
+      if enabled_names.include?("stock_data") && SiteSetting.chatbot_marketstack_key.present?
         tools << ::DiscourseChatbot::Tools::StockData.new
       end
 
@@ -468,13 +471,14 @@ module ::DiscourseChatbot
 
           extension_tools << tool_class.new
         rescue StandardError => error
-          Rails.logger.warn(
-            "Chatbot: unable to load extension tool #{tool_class}: #{error.class}: #{error.message}",
-          )
+          Rails.logger.warn("Chatbot: unable to load extension tool #{tool_class}: #{error.class}")
         end
       end
       tools.concat(extension_tools.sort_by(&:name))
+    end
 
+    def merge_tools(opts)
+      tools = self.class.local_tools(opts, @enabled_tool_names)
       @mcp = Mcp::Turn.build(opts, tools.map(&:name))
       tools.concat(@mcp.tools) if @mcp
       @tool_definitions = parse_tools(tools)
@@ -484,6 +488,10 @@ module ::DiscourseChatbot
     end
 
     def configured_tool_names(trust_level)
+      self.class.configured_tool_names(trust_level)
+    end
+
+    def self.configured_tool_names(trust_level)
       trust_level = TRUST_LEVELS.first if TRUST_LEVELS.exclude?(trust_level)
       SiteSetting.send("chatbot_tools_#{trust_level}_trust").split("|")
     end

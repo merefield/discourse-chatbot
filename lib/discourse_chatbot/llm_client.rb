@@ -231,16 +231,19 @@ module DiscourseChatbot
       end
     end
 
-    def responses_tools(tools)
+    def responses_tools(tools, non_strict: [])
       return nil if tools.blank?
 
       tools.map do |tool|
-        {
+        definition = {
           type: "function",
           name: tool["name"],
           description: tool["description"],
           parameters: tool["parameters"],
         }
+        # Responses can otherwise silently make optional arguments mandatory.
+        definition[:strict] = false if non_strict.include?(tool["name"])
+        definition
       end
     end
 
