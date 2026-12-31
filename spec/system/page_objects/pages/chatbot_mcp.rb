@@ -1,0 +1,72 @@
+# frozen_string_literal: true
+
+module PageObjects
+  module Pages
+    class ChatbotMcp < PageObjects::Pages::Base
+      def open
+        visit("/admin/plugins/discourse-chatbot/mcp")
+        self
+      end
+
+      def add_server
+        find(".chatbot-mcp__new").click
+      end
+
+      def edit_server
+        click_link(I18n.t("js.chatbot.mcp.edit"))
+      end
+
+      def server_form
+        PageObjects::Components::FormKit.new(".chatbot-mcp__server-form")
+      end
+
+      def has_server?(name)
+        page.has_css?(".chatbot-mcp__server", text: name)
+      end
+
+      def has_server_action?(action)
+        page.has_button?(I18n.t("js.chatbot.mcp.#{action}"))
+      end
+
+      def server_action(action)
+        click_button(I18n.t("js.chatbot.mcp.#{action}"))
+      end
+
+      def has_discovery_notice?(name)
+        page.has_css?("[role='status']", text: I18n.t("js.chatbot.mcp.queued", name: name))
+      end
+
+      def manage_tools
+        click_link(I18n.t("js.chatbot.mcp.tools"))
+      end
+
+      def add_binding
+        find(".chatbot-mcp__add").click
+      end
+
+      def binding_form
+        PageObjects::Components::FormKit.new(".chatbot-mcp__binding-form")
+      end
+
+      def preview
+        find(".chatbot-mcp__preview").click
+      end
+
+      def has_preview?(name)
+        page.has_css?(".chatbot-mcp__definition pre", text: name)
+      end
+
+      def has_binding?(name)
+        page.has_css?(".chatbot-mcp__binding a", text: name)
+      end
+
+      def edit_binding(name)
+        click_link(name)
+      end
+
+      def toggle_binding(action)
+        within(".chatbot-mcp__binding") { click_button(I18n.t("js.chatbot.mcp.#{action}")) }
+      end
+    end
+  end
+end

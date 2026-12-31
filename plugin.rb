@@ -194,7 +194,9 @@ end
 require_relative "lib/discourse_chatbot/engine"
 
 enabled_site_setting :chatbot_enabled
+add_admin_route "discourse_chatbot.title", "discourse-chatbot", use_new_show_route: true
 register_asset "stylesheets/common/chatbot_common.scss"
+register_asset "stylesheets/common/chatbot_mcp.scss"
 register_asset "stylesheets/mobile/chatbot_mobile.scss", :mobile
 register_svg_icon "robot"
 
