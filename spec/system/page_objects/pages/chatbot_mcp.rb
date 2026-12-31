@@ -41,6 +41,10 @@ module PageObjects
         container.click_link(I18n.t("js.chatbot.mcp.tools"))
       end
 
+      def back_to_servers
+        click_link(I18n.t("js.chatbot.mcp.back"))
+      end
+
       def add_binding(name = nil)
         container = name ? find("tbody .d-table__row", text: name) : page
         container.find(".chatbot-mcp__add").click
@@ -48,6 +52,19 @@ module PageObjects
 
       def policy_form
         PageObjects::Components::FormKit.new(".chatbot-mcp__policy")
+      end
+
+      def has_lookup_rule?(category, target, mode)
+        page.has_css?(
+          ".chatbot-mcp__actions",
+          text:
+            I18n.t(
+              "js.chatbot.mcp.rule",
+              area: category.name,
+              target: target,
+              mode: I18n.t("js.chatbot.mcp.#{mode}"),
+            ),
+        )
       end
 
       def audience_form

@@ -73,7 +73,6 @@ RSpec.describe "Chatbot MCP administration" do
   end
 
   def publish_lookup(server, name, categories, fixed: {}, group: nil)
-    dashboard.open.manage_tools(server)
     dashboard.add_binding("search")
     form = dashboard.binding_form
     form.field("local_name").fill_in(name)
@@ -124,7 +123,10 @@ RSpec.describe "Chatbot MCP administration" do
         endpoint: "https://b.example.org/tools/mcp/",
         tools: [second_definition],
       )
+    dashboard.open.manage_tools(first)
     publish_lookup(first, "mcp_help", [category])
+    dashboard.back_to_servers
+    dashboard.manage_tools(second)
     publish_lookup(
       second,
       "mcp_manuals",
@@ -144,16 +146,14 @@ RSpec.describe "Chatbot MCP administration" do
       },
       group: support,
     )
-    dashboard.open
+    dashboard.back_to_servers
     policy = dashboard.policy_form
     dashboard.choose_category(policy, product)
     policy.field("target").select(second.bindings.find_by!(local_name: "mcp_manuals").id.to_s)
     policy.field("mode").select("strict")
     policy.submit
-    wait_for do
-      DiscourseChatbot::Mcp::Policy.where(category_id: product.id, mode: "strict").exists?
-    end
-    dashboard.open
+    expect(dashboard).to have_lookup_rule(product, "mcp_manuals", "strict")
+    expect(DiscourseChatbot::Mcp::Policy.find_by!(category_id: product.id)).to be_strict
     form = dashboard.audience_form
     form.field("username").fill_in(admin.username)
     dashboard.choose_category(form, product)
