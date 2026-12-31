@@ -3,3 +3,4 @@ node_modules
 /gems
 /auto_generated
 .eslintcache
+/tmp/mcp/

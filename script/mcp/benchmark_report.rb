@@ -53,7 +53,7 @@ module DiscourseChatbot
       end
 
       def write
-        path = File.expand_path("../../auto_generated/mcp", __dir__)
+        path = File.expand_path("../../tmp/mcp", __dir__)
         FileUtils.mkdir_p(path)
         File.write(
           File.join(path, "benchmark.json"),
