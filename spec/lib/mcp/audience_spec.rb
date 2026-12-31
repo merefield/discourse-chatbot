@@ -51,6 +51,12 @@ RSpec.describe DiscourseChatbot::Mcp::Audience do
     expect(from_message(message, blocked_question: true)).to be_nil
     readers.remove(member)
     expect(from_message(message)).to be_nil
+    denied =
+      described_class.for_decline(
+        opts.merge(type: DiscourseChatbot::MESSAGE, reply_to_message_or_post_id: message.id),
+      )
+    expect(denied.category_id).to eq(category.id)
+    expect(denied.exclusion(binding)).to eq("trust_band")
   end
 
   it "requires separate PM and DM consent and honours the existing private switches" do

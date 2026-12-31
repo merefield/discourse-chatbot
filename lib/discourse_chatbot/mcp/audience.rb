@@ -5,6 +5,23 @@ module DiscourseChatbot
     class Audience
       attr_reader :category_id, :band, :query, :destination
 
+      # A queued reply can lose its actor or band. Still honour a requirement at the destination.
+      def self.for_decline(opts)
+        id = opts[:reply_to_message_or_post_id]
+        return unless id
+        category =
+          case opts[:type]
+          when POST
+            ::Post.find_by(id: id)&.topic&.category
+          when MESSAGE
+            channel = ::Chat::Message.find_by(id: id)&.chat_channel
+            channel.chatable if channel&.category_channel?
+          else
+            return
+          end
+        new(user: nil, band: nil, kind: nil, category: category)
+      end
+
       def self.resolve(opts)
         return if opts[:over_quota] || opts[:blocked_question]
         user = User.find_by(id: opts[:user_id], active: true)

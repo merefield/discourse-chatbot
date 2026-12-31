@@ -188,7 +188,8 @@ module ::DiscourseChatbot
     def get_response(prompt, opts)
       @initial_inner_thoughts = Array(opts[:initial_inner_thoughts]).deep_dup
       @inner_thoughts = []
-      if SiteSetting.chatbot_system_one_tool_selection_enabled && DecisionClient.configured?
+      if !@mcp&.failure && SiteSetting.chatbot_system_one_tool_selection_enabled &&
+           DecisionClient.configured?
         select_tools(prompt, opts)
       end
 

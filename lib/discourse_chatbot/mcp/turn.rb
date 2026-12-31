@@ -8,11 +8,14 @@ module DiscourseChatbot
       def self.build(opts, local_names)
         return unless Mcp.active?
         audience = Audience.resolve(opts)
-        return unless audience
-        turn = new(opts, audience, CandidateList.new(audience, local_names))
-        if turn.candidates.selected.any? || turn.candidates.policy || turn.candidates.reasons.any?
-          turn
+        if audience
+          list = CandidateList.new(audience, local_names)
+        else
+          audience = Audience.for_decline(opts)
+          return unless audience
+          list = CandidateList.new(audience, [], bindings: [])
         end
+        new(opts, audience, list) if list.selected.any? || list.policy || list.reasons.any?
       end
 
       def initialize(opts, audience, candidates)

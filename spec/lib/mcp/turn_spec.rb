@@ -267,6 +267,18 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
     end
   end
 
+  it "preserves a category requirement after the member loses access while the reply is queued" do
+    require_help
+    access.remove(member)
+    SiteSetting.chatbot_system_one_key = SecureRandom.hex
+    SiteSetting.chatbot_decision_provider = "jev"
+    DiscourseChatbot::DecisionClient.expects(:new).never
+    DiscourseChatbot::Mcp::Connection.expects(:new).never
+    model("Ungrounded answer")
+    expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.unavailable"))
+    expect(requests).to be_empty
+  end
+
   it "stops a previously approved lookup after its fixed arguments or shared cap change" do
     support.add(member)
     model({ "mcp_manuals" => { term: "product" } }, "No details.") do |index|
