@@ -8,6 +8,11 @@
 gem "domain_name", "0.6.20240107", { require: false }
 gem "http-cookie", "1.0.8", { require: false }
 gem "event_stream_parser", "1.0.0", { require: false }
+# ruby-openai relies on these gems even on hosts that don't bundle them.
+gem "multipart-post", "2.4.1", { require: false } unless Gem.loaded_specs.key?("multipart-post")
+unless Gem.loaded_specs.key?("faraday-multipart")
+  gem "faraday-multipart", "1.2.0", { require: false }
+end
 gem "ruby-openai", "8.1.0", { require: false }
 # google search
 gem "google_search_results", "2.2.0"

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-class MigrateChatbotToolSettings < ActiveRecord::Migration[8.0]
+class MigrateChatbotToolSettings < ActiveRecord::Migration[7.2]
   LIST_DATA_TYPE = 8
 
   SETTING_RENAMES = {
