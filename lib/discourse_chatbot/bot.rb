@@ -186,7 +186,7 @@ module ::DiscourseChatbot
     def get_response(prompt, opts)
       @initial_inner_thoughts = Array(opts[:initial_inner_thoughts]).deep_dup
       @inner_thoughts = []
-      if SiteSetting.chatbot_system_one_tool_selection_enabled && SystemOneClient.configured?
+      if SiteSetting.chatbot_system_one_tool_selection_enabled && DecisionClient.configured?
         select_tools(prompt, opts)
       end
 
@@ -245,16 +245,26 @@ module ::DiscourseChatbot
         )
       retained = selection.fetch(:retained_tool_names)
       @tool_mapping = @tool_mapping.slice(*retained)
+      audit = selection.fetch(:audit)
+      excluded = Array(audit[:budget_excluded])
+      if @mcp
+        excluded.each { |name| @mcp.candidates.reasons[name] = "selector_limit" }
+        audit[:removed_tools].each do |name|
+          @mcp.candidates.reasons[name] = "selection" if @mcp.remote?(name)
+        end
+      end
       requested_mode = SiteSetting.chatbot_system_one_tool_selection_mode
       @restrict_tool_calls =
         requested_mode == "restrict_calls" && @llm_client.supports_allowed_tools?
-      if !@restrict_tool_calls
+      if !@restrict_tool_calls || excluded.any?
         @tool_definitions =
-          @tool_definitions.select { |definition| retained.include?(definition.fetch("name")) }
+          @tool_definitions.select do |definition|
+            name = definition.fetch("name")
+            @restrict_tool_calls ? excluded.exclude?(name) : retained.include?(name)
+          end
         @tools = @tool_definitions.map { |tool| { type: "function", function: tool } }.presence
       end
       @tool_selection_applied = true
-      audit = selection.fetch(:audit)
       @decision_audit = audit
       effective_mode = @restrict_tool_calls ? "restrict_calls" : "remove_definitions"
       audit.merge!(requested_mode: requested_mode, effective_mode: effective_mode)

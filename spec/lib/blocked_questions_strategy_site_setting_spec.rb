@@ -4,6 +4,7 @@ require_relative "../plugin_helper"
 
 RSpec.describe DiscourseChatbot::BlockedQuestionsStrategySiteSetting do
   it "offers System One only when all connection settings are populated, retaining saved preferences" do
+    SiteSetting.chatbot_decision_provider = "jev"
     SiteSetting.chatbot_system_one_key = "test-key"
     expect(described_class.values.pluck(:value)).to eq(%w[system_one examples])
 

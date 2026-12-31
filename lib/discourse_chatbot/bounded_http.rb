@@ -32,7 +32,7 @@ module DiscourseChatbot
       false
     end
 
-    attr_reader :bytes, :requests, :last_method
+    attr_reader :bytes, :requests, :last_method, :status
 
     def initialize(endpoint, headers = {})
       raise Error, :invalid_endpoint unless self.class.valid_endpoint?(endpoint)
@@ -130,6 +130,7 @@ module DiscourseChatbot
     end
 
     def check_status(env)
+      @status = env.status
       case env.status
       when 200..299
         nil

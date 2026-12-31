@@ -917,16 +917,73 @@ plugins:
     depends_on:
       - chatbot_embeddings_enabled
     depends_behavior: hidden
+  chatbot_decision_provider:
+    client: false
+    type: enum
+    default: none
+    enum: "DiscourseChatbot::DecisionProviderSiteSetting"
+  chatbot_decision_request_bytes:
+    client: false
+    default: 262144
+    min: 2048
+    max: 262144
+    depends_on:
+      - chatbot_decision_provider
+    depends_on_values:
+      chatbot_decision_provider:
+        - jev
+        - openai_decisions
+    depends_behavior: hidden
+  chatbot_openai_decisions_model:
+    client: false
+    type: enum
+    default: gpt-6-luna
+    choices:
+      - gpt-6-luna
+    depends_on:
+      - chatbot_decision_provider
+    depends_on_values:
+      chatbot_decision_provider:
+        - openai_decisions
+    depends_behavior: hidden
+  chatbot_openai_decisions_key:
+    client: false
+    default: ''
+    secret: true
+    depends_on:
+      - chatbot_decision_provider
+    depends_on_values:
+      chatbot_decision_provider:
+        - openai_decisions
+    depends_behavior: hidden
   chatbot_system_one_model:
     client: false
     default: 'jev-latest'
+    depends_on:
+      - chatbot_decision_provider
+    depends_on_values:
+      chatbot_decision_provider:
+        - jev
+    depends_behavior: hidden
   chatbot_system_one_url:
     client: false
     default: 'https://api.typesafe.ai/v1/systemone'
+    depends_on:
+      - chatbot_decision_provider
+    depends_on_values:
+      chatbot_decision_provider:
+        - jev
+    depends_behavior: hidden
   chatbot_system_one_key:
     client: false
     default: ''
     secret: true
+    depends_on:
+      - chatbot_decision_provider
+    depends_on_values:
+      chatbot_decision_provider:
+        - jev
+    depends_behavior: hidden
   chatbot_system_one_tool_selection_enabled:
     client: false
     default: false

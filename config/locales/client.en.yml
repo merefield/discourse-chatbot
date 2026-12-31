@@ -152,11 +152,15 @@ en:
         help: "Move the pointer to trace values, snapping near axes and series intersections; drag to pan; scroll or pinch to zoom. Angles are in radians."
         trace_values: "x = %{x}, y = %{y}"
         help_other: "Drag to pan; scroll or pinch to zoom. Angles are in radians."
+      decision_provider:
+        none: "Off"
+        jev: "TypeSafe System One (Jev)"
+        openai_decisions: "OpenAI Decisions"
       tool_selection_mode:
         remove_definitions: "Remove unselected tool definitions"
         restrict_calls: "Restrict calls and retain tool definitions for caching"
       blocked_questions_strategy:
-        system_one: "System One (with example matching fallback)"
+        system_one: "Decision provider with example matching fallback"
         examples: "Example-based embedding matching"
       llm_provider:
         open_ai: "OpenAI"

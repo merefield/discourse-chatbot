@@ -152,6 +152,7 @@ RSpec.describe Jobs::ChatbotReply do
   it "declines off-topic questions through System One without examples or generative-model quota" do
     SiteSetting.chatbot_blocked_questions_enabled = true
     SiteSetting.chatbot_system_one_out_of_scope_threshold = 0.75
+    SiteSetting.chatbot_decision_provider = "jev"
     SiteSetting.chatbot_system_one_key = "test-system-one-key"
     SiteSetting.chatbot_blocked_question_examples = "[]"
     SiteSetting.chatbot_private_message_auto_title = true

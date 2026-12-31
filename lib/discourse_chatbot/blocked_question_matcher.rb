@@ -12,15 +12,18 @@ module ::DiscourseChatbot
       return unless SiteSetting.chatbot_blocked_questions_enabled
 
       if SiteSetting.chatbot_blocked_questions_strategy == "system_one" && question.present? &&
-           SystemOneClient.configured?
+           DecisionClient.configured?
+        client = DecisionClient.new
         begin
-          return ForumScopeMatcher.new.evaluate(question, submission: submission)
+          return ForumScopeMatcher.new(client).evaluate(question, submission: submission)
         rescue StandardError => error
-          # Provider errors can contain credentials or request text; only record the error class.
+          reason = DecisionClient.failure(error)
           Rails.logger.warn(
-            "Chatbot: System One failed (#{error.class}); falling back to example matching",
+            "Chatbot forum scope failed (#{reason}), falling back to example matching",
           )
-          return evaluate_examples(question).merge(system_one_fallback: error.class.name)
+          details = (client.metrics || {}).merge(decision_fallback: reason)
+          details[:system_one_fallback] = reason if details[:provider] == "jev"
+          return evaluate_examples(question).merge(details)
         end
       end
 

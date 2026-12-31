@@ -31,11 +31,8 @@ module DiscourseChatbot
               )
             end
             next unless trace.event == :call
-            if trace.method_id == :evaluate &&
-                 %w[
-                   DiscourseChatbot::SystemOneClient
-                   DiscourseChatbot::OpenaiDecisionsClient
-                 ].include?(trace.defined_class.to_s)
+            if (trace.method_id == :evaluate && trace.self.is_a?(DecisionClient::Adapter)) ||
+                 (trace.method_id == :post_json && trace.defined_class == BoundedHttp)
               @decisions += 1
               raise "Unexpected decision service"
             end

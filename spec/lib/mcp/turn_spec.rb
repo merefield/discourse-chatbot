@@ -2,6 +2,7 @@
 
 require_relative "../../plugin_helper"
 require_relative "../../support/mcp_helpers"
+require_relative "../../../script/decisions/fixture"
 
 RSpec.describe DiscourseChatbot::Bot, "#get_response" do
   include DiscourseChatbot::McpHelpers
@@ -139,6 +140,9 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
   %w[gpt-4.1-mini gpt-6-sol].each do |model_name|
     it "runs a bounded two-server batch on #{model_name} with no external decision dependency" do
       SiteSetting.chatbot_open_ai_model_low_trust = model_name
+      DiscourseChatbot::DecisionClient.expects(:new).never
+      DiscourseChatbot::SystemOneClient.any_instance.expects(:evaluate).never
+      DiscourseChatbot::OpenaiDecisionsClient.any_instance.expects(:evaluate).never
       support.add(member)
       serve_help { |params| expect(params["arguments"]).to eq("query" => "setup") }
       serve_catalogue(second.endpoint, tools: []) do |request, params|
@@ -388,5 +392,164 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
     expect(answer[:reply]).to eq("Unavailable.")
     expect(requests.last.to_json).to include("revoked")
     expect(a_request(:post, first.endpoint)).to have_been_made.twice
+  end
+
+  context "with both decision keys stored" do
+    let(:jev) { SiteSetting.chatbot_system_one_url }
+    let(:openai) { "https://api.openai.com/v1/decisions" }
+
+    before do
+      SiteSetting.chatbot_system_one_key = SecureRandom.hex
+      SiteSetting.chatbot_openai_decisions_key = SecureRandom.hex
+    end
+
+    def stub_decisions(provider, url, captures)
+      stub_request(:post, url).to_return do |request|
+        state = DiscourseChatbot::DecisionFixture.state(JSON.parse(request.body))
+        captures << state
+        labels =
+          if state.key?("question")
+            { forum_scope: "in_scope" }
+          else
+            state.fetch("tools").each_index.to_h { |index| ["tool_#{index}", "irrelevant"] }
+          end
+        { body: DiscourseChatbot::DecisionFixture.reply(provider, labels).to_json }
+      end
+    end
+
+    %w[gpt-4.1-mini gpt-6-sol].each do |model_name|
+      it "enforces strict results and local caps on #{model_name} with no selector payload or charges when Off" do
+        SiteSetting.chatbot_open_ai_model_low_trust = model_name
+        SiteSetting.chatbot_mcp_candidate_limit = 2
+        SiteSetting.chatbot_system_one_tool_selection_mode = "restrict_calls"
+        DiscourseChatbot::DecisionClient.expects(:new).never
+        DiscourseChatbot::SystemOneClient.any_instance.expects(:evaluate).never
+        DiscourseChatbot::OpenaiDecisionsClient.any_instance.expects(:evaluate).never
+        DiscourseChatbot::ToolSelector.expects(:new).never
+        12.times { |i| bind_tool(help.tool, local_name: "optional_#{i}", category_ids: [area.id]) }
+        require_help
+        serve_help([])
+        model({ "mcp_help" => { query: "setup" } })
+        expect(answer).to include(reply: I18n.t("chatbot.mcp.empty"), total_tokens: 12)
+        expect(names(requests.first)).to contain_exactly("calculate", "mcp_help", "optional_0")
+        expect(DiscourseChatbot::Mcp::Event.last.details).not_to have_key("decision")
+        expect(WebMock).not_to have_requested(:post, jev)
+        expect(WebMock).not_to have_requested(:post, openai)
+      end
+    end
+
+    it "switches the provider on a single conversation and preserves required lookups and independent accounting" do
+      jev_payloads = []
+      openai_payloads = []
+      stub_decisions("jev", jev, jev_payloads)
+      stub_decisions("openai_decisions", openai, openai_payloads)
+      require_help
+      serve_help
+      support.add(member)
+      SiteSetting.chatbot_open_ai_model_low_trust = "gpt-6-sol"
+      %w[none jev openai_decisions none].each do |provider|
+        SiteSetting.chatbot_decision_provider = provider
+        model({ "mcp_help" => { query: "setup" } }, reply_text)
+        result = answer
+        expect(result).to include(reply: reply_text, total_tokens: 24)
+        expect(requests[-2].dig("tool_choice", "name")).to eq("mcp_help")
+        expect(requests[-2]["model"]).to eq("gpt-6-sol")
+        details = DiscourseChatbot::Mcp::Event.last.details
+        if provider == "none"
+          expect(names(requests[-2])).to contain_exactly("calculate", "mcp_manuals", "mcp_help")
+          expect(details).not_to have_key("decision")
+        else
+          expect(names(requests[-2])).to eq(["mcp_help"])
+          expect(details.dig("decision", "provider")).to eq(provider)
+          expect(details.dig("decision", "usage", "input_tokens")).to eq(96)
+          expect(details.dig("decision", "request_count")).to eq(1)
+        end
+      end
+      expect(jev_payloads.size).to eq(1)
+      expect(openai_payloads).to eq(jev_payloads)
+      expect(jev_payloads.first["query"]).to eq(post.raw)
+      remote = jev_payloads.first["tools"].select { |entry| entry["name"].start_with?("mcp_") }
+      expect(remote.pluck("name")).to eq(%w[mcp_help mcp_manuals])
+      expect(remote.to_json).not_to include(
+        "parameters",
+        "include_archived",
+        "collections",
+        "endpoint",
+      )
+      expect(SiteSetting.chatbot_system_one_key).to be_present
+      expect(SiteSetting.chatbot_openai_decisions_key).to be_present
+    end
+
+    %w[jev openai_decisions].each do |provider|
+      it "runs either, both or neither #{provider} check with MCP disabled" do
+        url = provider == "jev" ? jev : openai
+        SiteSetting.chatbot_decision_provider = provider
+        SiteSetting.chatbot_mcp_enabled = false
+        SiteSetting.chatbot_blocked_question_examples = "[]"
+        [true, false].product([true, false])
+          .each do |scope, filter|
+            captures = []
+            stub_decisions(provider, url, captures)
+            SiteSetting.chatbot_system_one_tool_selection_enabled = filter
+            SiteSetting.chatbot_blocked_questions_enabled = scope
+            DiscourseChatbot::BlockedQuestionMatcher.new.evaluate(post.raw, submission: post)
+            model("Local answer.")
+            expect(answer[:reply]).to eq("Local answer.")
+            expect(names(requests.last)).to eq(filter ? [] : ["calculate"])
+            expect(captures.count { |state| state.key?("tools") }).to eq(filter ? 1 : 0)
+            expect(captures.count { |state| state.key?("question") }).to eq(scope ? 1 : 0)
+          end
+      end
+
+      it "limits selector state before #{provider} and prevents restricted names from executing" do
+        url = provider == "jev" ? jev : openai
+        captures = []
+        stub_decisions(provider, url, captures)
+        support.add(member)
+        SiteSetting.chatbot_decision_provider = provider
+        SiteSetting.chatbot_open_ai_model_low_trust = "gpt-6-sol"
+        SiteSetting.chatbot_system_one_tool_selection_mode = "restrict_calls"
+        SiteSetting.chatbot_mcp_selector_characters = 128
+        %w[other reference].each do |name|
+          bind_tool(help.tool, local_name: name, category_ids: [area.id], purpose: "Retrieve " * 18)
+        end
+        model(
+          { "mcp_help" => { query: "setup" }, "mcp_manuals" => { term: "setup" } },
+          "Local answer.",
+        )
+        expect(answer[:reply]).to eq("Local answer.")
+        expect(captures.size).to eq(1)
+        sent = captures.first.fetch("tools")
+        expect(sent.reject { |tool| tool["name"] == "calculate" }.to_json.length).to be <= 128
+        expect(names(requests.first)).to eq(sent.pluck("name"))
+        expect(requests.first["tool_choice"]).to eq("none")
+        [first, second].each do |server|
+          expect(a_request(:post, server.endpoint)).to have_been_made.twice
+        end
+        expect(
+          DiscourseChatbot::Mcp::Event.last.details.dig("excluded", "selector_limit"),
+        ).to be_positive
+      end
+    end
+
+    it "retains only bounded candidates after selector failure, with the required tool first" do
+      SiteSetting.chatbot_decision_provider = "openai_decisions"
+      SiteSetting.chatbot_mcp_candidate_limit = 1
+      SiteSetting.chatbot_system_one_tool_selection_mode = "restrict_calls"
+      SiteSetting.chatbot_open_ai_model_low_trust = "gpt-6-sol"
+      support.add(member)
+      help.update!(priority: -10)
+      require_help
+      serve_help
+      request = stub_request(:post, openai).to_return(status: 503)
+      model({ "mcp_help" => { query: "setup" } }, reply_text)
+      expect(answer[:reply]).to eq(reply_text)
+      expect(request).to have_been_requested.once
+      expect(names(requests.first)).to contain_exactly("calculate", "mcp_help")
+      expect(requests.first.dig("tool_choice", "name")).to eq("mcp_help")
+      expect(DiscourseChatbot::Mcp::Event.last.details.dig("decision", "reason")).to eq(
+        "unavailable",
+      )
+    end
   end
 end

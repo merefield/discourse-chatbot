@@ -206,6 +206,15 @@ class ::Jobs::ChatbotReply < Jobs::Base
 
   def blocked_question_audit(evaluation)
     details = {
+      **evaluation.slice(
+        :provider,
+        :duration_ms,
+        :request_count,
+        :question_count,
+        :request_bytes,
+        :decision_fallback,
+        :status,
+      ),
       strategy: evaluation[:strategy],
       model: evaluation[:model],
       decision: evaluation[:decision],

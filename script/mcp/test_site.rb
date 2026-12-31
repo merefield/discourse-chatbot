@@ -8,14 +8,10 @@ module DiscourseChatbot
       def self.open
         raise "Use an empty, isolated test database" unless Rails.env.test? && !Server.exists?
         if SiteSetting.chatbot_system_one_key.present? ||
-             (
-               SiteSetting.respond_to?(:chatbot_openai_decisions_key) &&
-                 SiteSetting.chatbot_openai_decisions_key.present?
-             )
+             SiteSetting.chatbot_openai_decisions_key.present?
           raise "Remove decision credentials first"
         end
-        if SiteSetting.respond_to?(:chatbot_decision_provider) &&
-             SiteSetting.chatbot_decision_provider != "none"
+        unless SiteSetting.chatbot_decision_provider == "none"
           raise "Run the baseline with decisions off"
         end
         ActiveRecord::Base.transaction do

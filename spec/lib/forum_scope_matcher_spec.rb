@@ -32,6 +32,7 @@ RSpec.describe DiscourseChatbot::BlockedQuestionMatcher, "#evaluate" do
 
   before do
     SiteSetting.chatbot_blocked_questions_enabled = true
+    SiteSetting.chatbot_decision_provider = "jev"
     SiteSetting.chatbot_system_one_key = "test-system-one-key"
     SiteSetting.chatbot_blocked_question_examples = "[]"
     SiteSetting.title = "Sailing community"
@@ -269,7 +270,7 @@ RSpec.describe DiscourseChatbot::BlockedQuestionMatcher, "#evaluate" do
     end
   end
 
-  it "logs correlated request and response bodies only when verbose logging is enabled" do
+  it "logs correlated request and response metadata only when verbose logging is enabled" do
     SiteSetting.chatbot_system_one_key = 'test-"system\\one"-key'
     output = StringIO.new
     Rails.stubs(:logger).returns(Logger.new(output))
@@ -287,14 +288,10 @@ RSpec.describe DiscourseChatbot::BlockedQuestionMatcher, "#evaluate" do
     entries = output.string.lines.map { |line| JSON.parse(line[line.index("{")..]) }
     expect(entries.map { |entry| entry["event"] }).to eq(%w[request response])
     expect(entries.map { |entry| entry["request_id"] }.uniq.size).to eq(1)
-    expect(entries.first.dig("body", "state", "question")).to eq(question)
-    expect(entries.last).to include("status" => 200, "elapsed_ms" => be >= 0)
-    expect(JSON.parse(entries.last["body"])).to include(
-      "echoed_key" => "[REDACTED]",
-      "nested" => [{ "[REDACTED]" => "Bearer [REDACTED]" }],
-      "model" => response[:model],
-    )
-    expect(output.string).not_to include(SiteSetting.chatbot_system_one_key)
+    expect(entries.first).to include("provider" => "jev", "question_count" => 1)
+    expect(entries.last).to include("status" => 200, "duration_ms" => be >= 0)
+    expect(entries).to all(exclude("body"))
+    expect(output.string).not_to include(SiteSetting.chatbot_system_one_key, "echoed_key", question)
   end
 
   it "omits non-JSON response bodies while retaining HTTP failure diagnostics" do
@@ -305,13 +302,13 @@ RSpec.describe DiscourseChatbot::BlockedQuestionMatcher, "#evaluate" do
     body = "Invalid key: #{SiteSetting.chatbot_system_one_key.to_json}"
     stub_request(:post, url).to_return(status: 401, body: body)
 
-    expect(described_class.new.evaluate(question)).to include(system_one_fallback: "RuntimeError")
+    expect(described_class.new.evaluate(question)).to include(system_one_fallback: "unauthorized")
     entries =
       output.string.lines.filter_map do |line|
-        JSON.parse(line[line.index("{")..]) if line.include?("Chatbot: System One {")
+        JSON.parse(line[line.index("{")..]) if line.include?("Chatbot decision {")
       end
-    expect(entries.map { |entry| entry["event"] }).to eq(%w[request response error])
-    expect(entries.second).to include("status" => 401, "body" => "[Non-JSON response body omitted]")
+    expect(entries.map { |entry| entry["event"] }).to eq(%w[request response])
+    expect(entries.second).to include("status" => 401)
     expect(output.string).not_to include(body, SiteSetting.chatbot_system_one_key)
   end
 
@@ -358,7 +355,7 @@ RSpec.describe DiscourseChatbot::BlockedQuestionMatcher, "#evaluate" do
       blocked: true,
       outcome: "blocked",
       category: "Video games",
-      system_one_fallback: "RuntimeError",
+      system_one_fallback: "unavailable",
     )
   end
 
@@ -368,7 +365,7 @@ RSpec.describe DiscourseChatbot::BlockedQuestionMatcher, "#evaluate" do
     expect(described_class.new.evaluate(question)).to include(
       blocked: false,
       outcome: "no_examples",
-      system_one_fallback: a_string_matching(/Faraday::(TimeoutError|ConnectionFailed)/),
+      system_one_fallback: "timeout",
     )
   end
 
