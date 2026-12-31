@@ -1,0 +1,231 @@
+# frozen_string_literal: true
+
+module DiscourseChatbot
+  module Mcp
+    class Turn
+      attr_reader :candidates, :execution, :failure
+
+      def self.build(opts, local_names)
+        return unless Mcp.active?
+        audience = Audience.resolve(opts)
+        return unless audience
+        turn = new(opts, audience, CandidateList.new(audience, local_names))
+        if turn.candidates.selected.any? || turn.candidates.policy || turn.candidates.reasons.any?
+          turn
+        end
+      end
+
+      def initialize(opts, audience, candidates)
+        @opts = opts
+        @audience = audience
+        @candidates = candidates
+        @execution = Execution.new
+        @sources = {}
+        @omitted = Set.new
+        @failure = "unavailable" if candidates.missing_requirement?
+        @remote = candidates.selected.index_by(&:local_name)
+      end
+
+      def tools
+        candidates.selected.map { |binding| RemoteTool.new(binding, self) }
+      end
+
+      def required_name
+        candidates.required_name
+      end
+
+      def strict?
+        candidates.policy&.strict?
+      end
+
+      def remote?(name)
+        @remote.key?(name)
+      end
+
+      def sources
+        @sources.except(*@omitted).values.flatten.uniq
+      end
+
+      def instruction
+        return if @remote.empty?
+        text = I18n.t("chatbot.mcp.retrieval")
+        text += " " + I18n.t("chatbot.mcp.strict") if strict?
+        text
+      end
+
+      def prefetch_call
+        binding = @remote[required_name]
+        return unless binding && binding.exposed_inputs.one?
+        key = binding.exposed_inputs.first
+        return unless binding.definition.dig("parameters", "properties", key, "type") == "string"
+        query = @audience.query.strip
+        return if query.blank? || query.bytesize > 2048
+        {
+          "id" => "call_#{SecureRandom.hex(10)}",
+          "type" => "function",
+          "function" => {
+            "name" => required_name,
+            "arguments" => JSON.generate(key => query),
+          },
+        }
+      end
+
+      def invoke(binding, arguments)
+        required = binding.local_name == required_name
+        result = execution.run(binding, arguments, strict: strict? && required) { verify!(binding) }
+        if required
+          @fulfilled = true
+          @evidence = Evidence.new(@audience.query, result.rows)
+          @failure = "empty" if strict? && @evidence.relevant.empty?
+        end
+        answer(result.content, result.sources)
+      rescue BoundedHttp::Error => error
+        if required && !@fulfilled
+          if error.code == "empty"
+            @fulfilled = true
+            @failure = "empty" if strict?
+          else
+            @failure = "unavailable"
+          end
+        end
+        answer(execution.budget.status(error.code), [])
+      end
+
+      def validate_calls!(calls)
+        @ids ||= Set.new
+        calls.each do |call|
+          id = call["id"]
+          unless id.is_a?(String) && id.present? && id.bytesize <= 256 && @ids.add?(id)
+            raise Bot::ChainLimitError, "Invalid tool call identifier"
+          end
+        end
+      end
+
+      def called(name, id, urls)
+        return unless remote?(name)
+        @sources[id] = urls
+        @required_id ||= id if name == required_name
+      end
+
+      def local_success(name)
+        @fulfilled = true if required_name == name && !remote?(name)
+      end
+
+      def pending?
+        required_name.present? && !@fulfilled
+      end
+
+      def refusal
+        I18n.t("chatbot.mcp.#{failure || "unavailable"}")
+      end
+
+      def grounded?(content, urls)
+        return true unless strict?
+        return true if @evidence && @evidence.supports?(content, urls)
+        @failure = "empty"
+        false
+      end
+
+      def fit!(parameters, use_tools:)
+        budget = execution.budget
+        if !use_tools
+          parameters.delete(:tools)
+          parameters.delete(:tool_choice)
+        end
+        removed = []
+        @remote.keys.reverse_each do |name|
+          break if budget.fits?(parameters)
+          next if name == required_name || !parameters[:tools]
+          unless parameters[:tools].any? { |tool|
+                   (tool[:name] || tool.dig(:function, "name")) == name
+                 }
+            next
+          end
+          parameters[:tools] = parameters[:tools].reject do |tool|
+            (tool[:name] || tool.dig(:function, "name")) == name
+          end
+          choice = parameters[:tool_choice]
+          if choice.is_a?(Hash) && choice[:tools]
+            choice[:tools] = choice[:tools].reject { |tool| tool[:name] == name }
+            parameters[:tool_choice] = "none" if choice[:tools].empty?
+          end
+          if parameters[:tools].empty?
+            parameters.delete(:tools)
+            parameters.delete(:tool_choice)
+          end
+          removed << name
+          candidates.reasons[name] = "context_limit"
+        end
+        messages = parameters[:messages] || parameters[:input]
+        messages.reverse_each do |message|
+          key = message[:role] == "tool" ? :content : :output
+          id = message[:tool_call_id] || message[:call_id]
+          next unless @sources.key?(id) && id != @required_id && message.key?(key)
+          next if !@omitted.include?(id) && budget.fits?(parameters)
+          @omitted << id
+          message[key] = '{"status":"omitted"}'
+        end
+        budget.record!(parameters)
+        removed
+      end
+
+      def finish(usage, selected, selection = nil)
+        execution.close
+        budget = execution.budget
+        Event.create!(
+          action: "turn",
+          details: {
+            selected: @remote.keys & selected,
+            selected_count: (@remote.keys & selected).size,
+            excluded_count: candidates.reasons.size,
+            excluded: candidates.reasons.values.tally,
+            decision:
+              selection&.slice(
+                :provider,
+                :model,
+                :duration_ms,
+                :outcome,
+                :reason,
+                :usage,
+                :request_bytes,
+              ),
+            cache_hits: execution.cache_hits,
+            definition_tokens: candidates.definition_tokens,
+            calls: execution.calls,
+            peak_input: budget.peak,
+            peak_bytes: budget.peak_bytes,
+            total_input: budget.total,
+            evidence_tokens: budget.evidence,
+            failure: failure,
+            usage: usage,
+          }.compact,
+        )
+      rescue StandardError => error
+        Rails.logger.warn("Chatbot MCP audit unavailable (#{error.class})")
+      end
+
+      private
+
+      def answer(content, urls)
+        { answer: { result: content, explicit_sources: true, non_post_urls_found: urls } }
+      end
+
+      def verify!(binding)
+        ActiveRecord::Base.uncached do
+          current = Binding.find_by(id: binding.id)
+          audience = Audience.resolve(@opts)
+          unless current && audience && audience.destination == @audience.destination &&
+                   current.updated_at == binding.updated_at &&
+                   current.fixed_arguments == binding.fixed_arguments &&
+                   current.server.generation == binding.server.generation &&
+                   current.approved_fingerprint == binding.approved_fingerprint &&
+                   Policy.for(audience.category_id)&.slice(:id, :updated_at) ==
+                     candidates.policy&.slice(:id, :updated_at) &&
+                   !CandidateList.exclusion(current, audience)
+            raise Error, :revoked
+          end
+        end
+      end
+    end
+  end
+end

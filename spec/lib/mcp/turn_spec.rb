@@ -1,0 +1,392 @@
+# frozen_string_literal: true
+
+require_relative "../../plugin_helper"
+require_relative "../../support/mcp_helpers"
+
+RSpec.describe DiscourseChatbot::Bot, "#get_response" do
+  include DiscourseChatbot::McpHelpers
+
+  fab!(:member, :user)
+  fab!(:bot, :user)
+  fab!(:access, :group)
+  fab!(:support, :group)
+  fab!(:area, :category)
+  fab!(:topic) { Fabricate(:topic, category: area) }
+  fab!(:post) { Fabricate(:post, user: member, topic: topic, raw: "How do I install the product?") }
+
+  let(:opts) do
+    {
+      type: DiscourseChatbot::POST,
+      user_id: member.id,
+      bot_user_id: bot.id,
+      trust_level: "low",
+      topic_or_channel_id: topic.id,
+      reply_to_message_or_post_id: post.id,
+    }
+  end
+  let(:requests) { [] }
+  let(:source) { "https://docs.example.org/setup" }
+  let(:passage) { "Install the product with the setup wizard." }
+  let(:reply_text) { "#{passage} #{source}" }
+  let(:first) { publish_server(tools: [definition, definition("fetch")]) }
+  let(:second) do
+    publish_server(
+      name: "B",
+      endpoint: "https://b.example.org/tools/mcp/",
+      tools: [second_definition],
+    )
+  end
+  let(:help) { bind_tool(first.tools.find_by!(remote_name: "search"), category_ids: [area.id]) }
+  let(:manuals) do
+    bind_tool(
+      second.tools.first,
+      local_name: "mcp_manuals",
+      category_ids: [area.id],
+      exposed_inputs: ["term"],
+      fixed_arguments: {
+        "collections" => ["manuals"],
+        "include_archived" => false,
+      },
+      result_mapping: {
+        "collection" => "data.items",
+        "title" => "label",
+        "text" => "passage",
+        "url" => "source.link",
+      },
+      group_ids: [support.id],
+    )
+  end
+
+  before do
+    enable_mcp
+    access.add(member)
+    SiteSetting.chatbot_low_trust_groups = access.id.to_s
+    SiteSetting.chatbot_open_ai_token = SecureRandom.hex
+    SiteSetting.chatbot_tools_low_trust = "calculate"
+    SiteSetting.chatbot_open_ai_model_low_trust = "gpt-4.1-mini"
+    SiteSetting.chatbot_system_one_tool_selection_enabled = true
+    help
+    manuals
+  end
+
+  def answer
+    described_class.new(opts).get_response([{ role: "user", content: post.raw }], opts)
+  end
+
+  def model(*steps, &hook)
+    stub_request(
+      :post,
+      %r{\Ahttps://api.openai.com/v1/(chat/completions|responses)\z},
+    ).to_return do |request|
+      requests << JSON.parse(request.body)
+      hook&.call(requests.size)
+      step = steps.shift
+      raise "Unexpected answering request" if step.nil?
+      calls =
+        if step.is_a?(Hash)
+          step.map.with_index do |(name, arguments), index|
+            {
+              id: "call_#{requests.length}_#{index}",
+              type: "function",
+              function: {
+                name: name,
+                arguments: arguments.to_json,
+              },
+            }
+          end
+        end
+      response =
+        if request.uri.path.end_with?("responses")
+          output =
+            if calls
+              calls.map { |call| call[:function].merge(type: "function_call", call_id: call[:id]) }
+            else
+              [
+                {
+                  type: "message",
+                  role: "assistant",
+                  content: [{ type: "output_text", text: step }],
+                },
+              ]
+            end
+          { status: "completed", output: output }
+        else
+          message =
+            calls ? { role: "assistant", tool_calls: calls } : { role: "assistant", content: step }
+          { choices: [{ finish_reason: calls ? "tool_calls" : "stop", message: message }] }
+        end
+      response[:usage] = { total_tokens: 12 }
+      { headers: { "Content-Type" => "application/json" }, body: response.to_json }
+    end
+  end
+
+  def names(request)
+    request.fetch("tools", []).map { |tool| tool.fetch("function", tool).fetch("name") }
+  end
+
+  def serve_help(rows = nil, &block)
+    rows ||= [{ heading: "Setup", excerpt: passage, href: source }]
+    serve_catalogue(first.endpoint, tools: []) do |request, params|
+      block&.call(params)
+      rpc_reply(request, { structuredContent: { matches: rows }, content: [] })
+    end
+  end
+
+  def require_help(mode = "strict")
+    DiscourseChatbot::Mcp::Policy.create!(category_id: area.id, binding: help, mode: mode)
+  end
+
+  %w[gpt-4.1-mini gpt-6-sol].each do |model_name|
+    it "runs a bounded two-server batch on #{model_name} with no external decision dependency" do
+      SiteSetting.chatbot_open_ai_model_low_trust = model_name
+      support.add(member)
+      serve_help { |params| expect(params["arguments"]).to eq("query" => "setup") }
+      serve_catalogue(second.endpoint, tools: []) do |request, params|
+        expect(params["name"]).to eq("search")
+        expect(params["arguments"]).to eq(manuals.fixed_arguments.merge("term" => "product"))
+        row = { label: "Guide", passage: "Product manual. " * 4000, source: { link: source } }
+        rpc_reply(
+          request,
+          { content: [{ type: "text", text: { data: { items: [row, row] } }.to_json }] },
+        )
+      end
+      model({ "mcp_help" => { query: "setup" }, "mcp_manuals" => { term: "product" } }, reply_text)
+      result = answer
+      expect(names(requests.first)).to contain_exactly("calculate", "mcp_help", "mcp_manuals")
+      expect(requests.first["tools"].to_json).not_to include(
+        "include_archived",
+        "collections",
+        "fetch",
+      )
+      outputs =
+        (requests.last["messages"] || requests.last["input"]).select do |item|
+          item["role"] == "tool" || item["type"] == "function_call_output"
+        end
+      expect(outputs.map { |item| item["tool_call_id"] || item["call_id"] }).to eq(
+        %w[call_1_0 call_1_1],
+      )
+      expect(outputs.to_json).to include(source, "truncated")
+      expect(outputs.to_json.bytesize).to be < 5000
+      expect(result).to include(reply: reply_text, total_tokens: 24)
+      expect(result[:inner_thoughts].to_json).not_to include(passage)
+      expect(DiscourseChatbot::Mcp::Event.last.details.to_json).not_to include(
+        passage,
+        post.raw,
+        "include_archived",
+      )
+      expect(a_request(:post, SiteSetting.chatbot_system_one_url)).not_to have_been_made
+      expect(a_request(:post, "https://api.openai.com/v1/decisions")).not_to have_been_made
+    end
+
+    it "forces the approved tool once on #{model_name} and requires relevant retained evidence" do
+      SiteSetting.chatbot_open_ai_model_low_trust = model_name
+      require_help
+      serve_help
+      model({ "mcp_help" => { query: "setup" } }, reply_text)
+      expect(answer[:reply]).to eq(reply_text)
+      choice = requests.first.fetch("tool_choice")
+      expect(choice.fetch("function", choice)["name"]).to eq(help.local_name)
+      expect(requests.last["tool_choice"]).to be_nil
+      expect(names(requests.first)).to contain_exactly("calculate", "mcp_help")
+    end
+  end
+
+  it "separates missing evidence, irrelevant claims, ignored instructions and an outage" do
+    require_help
+    tool = { "mcp_help" => { query: "setup" } }
+    serve_help([])
+    model(tool)
+    expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.empty"))
+    serve_help
+    model(tool, "Install the product in an oven. #{source}")
+    expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.empty"))
+    model("The model skipped the lookup.")
+    expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.unavailable"))
+    stub_request(:post, first.endpoint).to_timeout
+    model(tool)
+    expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.unavailable"))
+  end
+
+  it "rechecks permissions after selection and ignores unapproved calls" do
+    support.add(member)
+    model(
+      { "mcp_help" => { query: "setup" }, "mcp_manuals" => { term: "how" }, "fetch" => {} },
+      "No documentation.",
+    ) do |index|
+      if index == 1
+        help.update!(enabled: false)
+        support.remove(member)
+      end
+    end
+    expect(answer[:reply]).to eq("No documentation.")
+    expect(names(requests.first)).to contain_exactly("calculate", "mcp_help", "mcp_manuals")
+    expect(requests.last["messages"].count { |message| message["role"] == "tool" }).to eq(3)
+    [first, second].each do |server|
+      expect(a_request(:post, server.endpoint)).to have_been_made.twice
+    end
+  end
+
+  it "keeps an offline optional service isolated and refuses model overrides of fixed filters" do
+    support.add(member)
+    stub_request(:post, first.endpoint).to_timeout
+    model(
+      {
+        "mcp_help" => {
+          query: "setup",
+        },
+        "mcp_manuals" => {
+          term: "all",
+          include_archived: true,
+        },
+      },
+      "Local answer.",
+    )
+    expect(answer[:reply]).to eq("Local answer.")
+    expect(requests.last.to_json).to include("invalid_arguments")
+    expect(a_request(:post, second.endpoint)).to have_been_made.twice
+  end
+
+  it "uses no MCP tables or changed answer payloads when disabled or without configured servers" do
+    first.destroy!
+    second.destroy!
+    model("Local answer.", "Local answer.")
+    SiteSetting.chatbot_mcp_enabled = false
+    sql = track_sql_queries { expect(answer[:total_tokens]).to eq(12) }
+    expect(sql.grep(/chatbot_mcp/)).to be_empty
+    SiteSetting.chatbot_mcp_enabled = true
+    expect(answer[:total_tokens]).to eq(12)
+    expect(requests.first).to eq(requests.last)
+    expect(names(requests.first)).to eq(["calculate"])
+  end
+
+  it "protects the first lookup, ranks locally, and applies changed budgets on the next turn" do
+    SiteSetting.chatbot_mcp_candidate_limit = 2
+    help.update!(priority: -20)
+    require_help("required")
+    %w[other guide install].each do |name|
+      bind_tool(help.tool, category_ids: [area.id], local_name: "mcp_#{name}", purpose: name)
+    end
+    serve_help([])
+    model({ "mcp_help" => { query: "setup" } }, "No matches.")
+    expect(answer[:reply]).to eq("No matches.")
+    expect(names(requests.first)).to eq(%w[calculate mcp_help mcp_install])
+    SiteSetting.chatbot_mcp_candidate_limit = 1
+    model({ "mcp_help" => { query: "setup" } }, "No matches.")
+    expect(answer[:reply]).to eq("No matches.")
+    expect(names(requests.last)).to eq(%w[calculate mcp_help])
+    SiteSetting.chatbot_mcp_definition_tokens = 64
+    expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.unavailable"))
+    expect(requests.length).to eq(4)
+  end
+
+  it "honours a local first tool and rejects a conflict with forced local search" do
+    policy =
+      DiscourseChatbot::Mcp::Policy.create!(
+        category_id: 0,
+        local_name: "calculate",
+        mode: "required",
+      )
+    model({ "calculate" => { input: "1+1" } }, "Two.")
+    expect(answer[:reply]).to eq("Two.")
+    expect(requests.first.dig("tool_choice", "function", "name")).to eq("calculate")
+    local = require_help
+    expect(DiscourseChatbot::Mcp::Policy.for(area.id)).to eq(local)
+    expect(DiscourseChatbot::Mcp::Policy.for(nil)).to eq(policy)
+    SiteSetting.chatbot_tool_choice_first_iteration = "force_local_forum_search"
+    expect { local.save! }.to raise_error(DiscourseChatbot::Mcp::Error, "conflict")
+    expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.unavailable"))
+    expect(requests.size).to eq(2)
+  end
+
+  it "uses a single-query prefetch for the last available iteration and never offers another tool" do
+    SiteSetting.chatbot_chain_of_thought_max_iterations = 1
+    require_help
+    serve_help { |params| expect(params.fetch("arguments")).to eq("query" => post.raw) }
+    model(reply_text)
+    expect(answer[:reply]).to eq(reply_text)
+    expect(requests.one?).to eq(true)
+    expect(names(requests.first)).to be_empty
+    expect(requests.first.fetch("messages").last["role"]).to eq("tool")
+  end
+
+  it "refuses oversized base requests before an answering or tool call" do
+    SiteSetting.chatbot_mcp_request_bytes = 1024
+    expect { answer }.to raise_error(DiscourseChatbot::Bot::TokenBudgetError)
+    expect(a_request(:post, first.endpoint)).to have_been_made.twice
+  end
+
+  it "uses only retained source fields and never replays retrieval during URL repair and comparison" do
+    SiteSetting.chatbot_url_integrity_check = false
+    SiteSetting.chatbot_advanced_local_reasoning = "best_of_two"
+    help.update!(max_results: 1)
+    incidental = "https://extra.example.org/docs"
+    serve_help(
+      [
+        { excerpt: "#{passage} #{incidental}", href: source },
+        { excerpt: "Dropped", href: "https://other.example.org" },
+      ],
+    )
+    tool = { "mcp_help" => { query: "setup" } }
+    model(tool, "See #{incidental}", tool, reply_text, "An alternative #{source}", "A")
+    expect(answer[:reply]).to eq(reply_text)
+    expect(requests.size).to eq(6)
+    expect(requests.last(2).all? { |request| request["tools"].nil? }).to eq(true)
+    expect(requests[3].to_json).to include("already_retrieved")
+    expect(a_request(:post, first.endpoint)).to have_been_made.times(4)
+    expect(DiscourseChatbot::Mcp::Event.last.details["cache_hits"]).to eq(1)
+  end
+
+  it "keeps a bespoke extension callable and prevents a colliding remote binding" do
+    extension =
+      Class.new(DiscourseChatbot::Tool) do
+        def name
+          "reference"
+        end
+
+        def description
+          "Read a public reference"
+        end
+
+        def parameters
+          []
+        end
+
+        def required
+          []
+        end
+
+        def process(args)
+          super(args)
+          { answer: Faraday.get("https://records.example.org/reference").body, token_usage: 5 }
+        end
+      end
+    DiscourseChatbot::Tool.stubs(:descendants).returns([extension])
+    expect { bind_tool(help.tool, local_name: "Reference") }.to raise_error(
+      DiscourseChatbot::Mcp::Error,
+      "name_collision",
+    )
+    stub_request(:get, "https://records.example.org/reference").to_return(body: "Example reference")
+    serve_help
+    model({ "reference" => {}, "mcp_help" => { query: "setup" } }, reply_text)
+    expect(answer).to include(reply: reply_text, total_tokens: 29)
+    expect(names(requests.first)).to contain_exactly("reference", "mcp_help", "calculate")
+    expect(requests.last.to_json).to include("Example reference")
+  ensure
+    extension&.define_singleton_method(:available?) { |_opts| false }
+  end
+
+  it "refuses calls after the destination moves or the server is deleted" do
+    model({ "mcp_help" => { query: "how" } }, "Unavailable.") do |count|
+      topic.update!(category: Fabricate(:category)) if count == 1
+    end
+    expect(answer[:reply]).to eq("Unavailable.")
+    expect(requests.last.to_json).to include("revoked")
+    topic.update!(category: area)
+    model({ "mcp_help" => { query: "how" } }, "Unavailable.") do |count|
+      first.destroy! if count == 3
+    end
+    expect(answer[:reply]).to eq("Unavailable.")
+    expect(requests.last.to_json).to include("revoked")
+    expect(a_request(:post, first.endpoint)).to have_been_made.twice
+  end
+end

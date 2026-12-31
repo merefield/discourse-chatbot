@@ -77,6 +77,10 @@ module DiscourseChatbot
             decision[:probabilities].fetch("irrelevant") >= threshold
         end
       protected_names = []
+      if opts[:required_tool] && names.include?(opts[:required_tool])
+        protected_names << opts[:required_tool]
+        removed.delete(opts[:required_tool])
+      end
       forced_choice = SiteSetting.chatbot_tool_choice_first_iteration
       if forced_choice == Bot::FORCE_LOCAL_SEARCH_TOOL && names.include?("local_forum_search")
         protected_names << "local_forum_search"
@@ -171,7 +175,13 @@ module DiscourseChatbot
         conversation: conversation,
         tools:
           definitions.map do |definition|
-            definition.merge(
+            descriptor =
+              if tools.fetch(definition.fetch("name")).is_a?(Mcp::RemoteTool)
+                definition.slice("name", "description")
+              else
+                definition
+              end
+            descriptor.merge(
               "requires_user_intent" => tools.fetch(definition.fetch("name")).requires_user_intent?,
             )
           end,
