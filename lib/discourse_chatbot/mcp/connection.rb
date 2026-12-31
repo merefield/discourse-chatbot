@@ -79,7 +79,10 @@ module DiscourseChatbot
         return if @transport
         transport =
           if @implementation == :sdk
-            require "mcp"
+            # The SDK's relative "mcp/client" autoload can resolve to another plugin's file.
+            directory = Gem.loaded_specs.fetch("mcp").full_gem_path
+            require File.join(directory, "lib/mcp/client")
+            require File.join(directory, "lib/mcp")
             ::MCP::Client::HTTP.new(
               url: @server.endpoint,
               max_message_bytes: SiteSetting.chatbot_mcp_response_bytes,

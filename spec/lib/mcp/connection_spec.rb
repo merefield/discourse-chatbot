@@ -9,6 +9,26 @@ RSpec.describe DiscourseChatbot::Mcp::Connection do
   let(:endpoint) { "https://a.example.org/mcp" }
   let(:server) { DiscourseChatbot::Mcp::Server.new(endpoint: endpoint, timeout_seconds: 5) }
 
+  if described_class::SDK
+    it "loads the pinned SDK even when another load path contains mcp/client" do
+      serve_catalogue(endpoint, tools: [definition])
+      Dir.mktmpdir do |path|
+        FileUtils.mkdir_p(File.join(path, "mcp"))
+        FileUtils.touch(File.join(path, "mcp/client.rb"))
+        $LOAD_PATH.unshift(path)
+        begin
+          expect(described_class.new(server).catalogue).to eq([definition])
+          origin = ::MCP::Client::HTTP.instance_method(:connect).source_location.first
+          expect(File.realpath(origin)).to start_with(
+            File.realpath(Gem.loaded_specs.fetch("mcp").full_gem_path),
+          )
+        ensure
+          $LOAD_PATH.delete(path)
+        end
+      end
+    end
+  end
+
   implementations =
     DiscourseChatbot::Mcp::Connection::SDK ? %i[sdk compatibility] : [:compatibility]
   implementations.each do |implementation|
