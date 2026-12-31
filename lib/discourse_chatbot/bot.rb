@@ -224,6 +224,7 @@ module ::DiscourseChatbot
       @chat_history += prompt
 
       res = generate_response(opts)
+      res = mcp_refusal if @mcp && !@mcp.current?
 
       {
         reply: res["choices"][0]["message"]["content"],
@@ -697,9 +698,8 @@ module ::DiscourseChatbot
           if @mcp.pending? && calls.first&.dig("function", "name") != @mcp.required_name
             return mcp_refusal
           end
-          if calls.any? { |call| call.dig("function", "arguments").to_s.bytesize > 16_384 } ||
-               JSON.generate(res["response_output"] || calls).bytesize >
-                 SiteSetting.chatbot_mcp_request_bytes
+          if (res["response_output"] || calls).to_json.bytesize >
+               SiteSetting.chatbot_mcp_request_bytes
             raise TokenBudgetError, "Tool exchange exceeds the request budget"
           end
         end
@@ -1084,9 +1084,29 @@ module ::DiscourseChatbot
     end
 
     def append_responses_output(res)
-      @responses_context.concat(
-        Array(res["response_output"]).map { |output_item| output_item.deep_symbolize_keys },
-      )
+      items = Array(res["response_output"])
+      items = items.filter_map { |item| text_response_item(item) } if @mcp
+      @responses_context.concat(items.map(&:deep_symbolize_keys))
+    end
+
+    def text_response_item(item)
+      base = item.slice("id", "type", "status")
+      case item["type"]
+      when "function_call"
+        base.merge(item.slice("name", "arguments"), "call_id" => item["call_id"] || item["id"])
+      when "reasoning"
+        base.merge("summary" => [])
+      when "message"
+        content =
+          Array(item["content"]).filter_map do |part|
+            if part["type"] != "output_text" || !part["text"].is_a?(String) ||
+                 Mcp.binary_text?(part["text"])
+              next
+            end
+            part.slice("type", "text")
+          end
+        base.merge("role" => "assistant", "content" => content) if content.present?
+      end
     end
 
     def append_reasoning_summaries(res)
@@ -1329,10 +1349,13 @@ module ::DiscourseChatbot
     def legal_non_post_urls?(res, non_post_urls_found)
       return true if res.blank?
 
+      remote_sources = Array(@mcp&.sources).to_set
       normalized_allowed_urls = non_post_urls_found.filter_map { |url| normalize_url(url) }.to_set
       extract_http_urls(res)
         .reject { |url| local_forum_url?(url) }
-        .all? { |url| normalized_allowed_urls.include?(normalize_url(url)) }
+        .all? do |url|
+          normalized_allowed_urls.include?(normalize_url(url)) || remote_sources.include?(url)
+        end
     end
 
     def extract_http_urls(content)
@@ -1379,7 +1402,7 @@ module ::DiscourseChatbot
       return true unless SiteSetting.chatbot_url_integrity_check || @mcp&.execution&.calls&.any?
 
       legal_post_urls?(content, @posts_ids_found, @topic_ids_found) &&
-        legal_non_post_urls?(content, @non_post_urls_found + Array(@mcp&.sources))
+        legal_non_post_urls?(content, @non_post_urls_found)
     end
 
     private

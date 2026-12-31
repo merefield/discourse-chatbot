@@ -15,6 +15,7 @@ module DiscourseChatbot
         @reasons = {}
         @selected = []
         @definition_tokens = 0
+        @positions = {}
         @words = words(audience.query.first(4000))
         rank(bindings || Binding.preload(tool: :server).to_a)
       end
@@ -33,6 +34,12 @@ module DiscourseChatbot
         return true if policy.conflict?
         return !@local_names.include?(required_name) unless policy.binding_id
         selected.none? { |binding| binding.id == policy.binding_id }
+      end
+
+      def fits?(name)
+        count, tokens = @positions.fetch(name)
+        count <= SiteSetting.chatbot_mcp_candidate_limit &&
+          tokens <= SiteSetting.chatbot_mcp_definition_tokens
       end
 
       private
@@ -65,6 +72,7 @@ module DiscourseChatbot
           else
             @definition_tokens += cost
             selected << binding
+            @positions[binding.local_name] = [selected.size, @definition_tokens]
           end
         rescue Error => error
           @reasons[binding.local_name] = error.code

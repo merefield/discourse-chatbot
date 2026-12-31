@@ -54,7 +54,7 @@ module DiscourseChatbot
         @names ||= names
         @definitions ||= definitions
         @choices << parameters[:tool_choice]
-        serialized = JSON.generate(parameters)
+        serialized = parameters.to_json
         @sizes << serialized.bytesize
         @estimates << Budget.tokens(serialized)
         raise "An unapproved definition was sent" unless (names - @allowed).empty?

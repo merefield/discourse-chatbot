@@ -102,6 +102,10 @@ RSpec.describe Jobs::ChatbotReply do
   end
 
   it "returns a blocked-question response with RAG inner thoughts and no quota or title cost" do
+    SiteSetting.chatbot_mcp_enabled = true
+    DiscourseChatbot::Mcp::Turn.expects(:build).never
+    DiscourseChatbot::Mcp::Connection.expects(:new).never
+    DiscourseChatbot::DecisionClient.expects(:new).never
     SiteSetting.chatbot_blocked_questions_enabled = true
     SiteSetting.chatbot_blocked_question_examples = [
       { category: "Politics", example_question: "Who should I vote for in the next election?" },

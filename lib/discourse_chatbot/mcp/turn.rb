@@ -22,6 +22,7 @@ module DiscourseChatbot
         @execution = Execution.new
         @sources = {}
         @omitted = Set.new
+        @used = {}
         @failure = "unavailable" if candidates.missing_requirement?
         @remote = candidates.selected.index_by(&:local_name)
       end
@@ -74,6 +75,7 @@ module DiscourseChatbot
       def invoke(binding, arguments)
         required = binding.local_name == required_name
         result = execution.run(binding, arguments, strict: strict? && required) { verify!(binding) }
+        @used[binding.id] = binding
         if required
           @fulfilled = true
           @evidence = Evidence.new(@audience.query, result.rows)
@@ -99,6 +101,10 @@ module DiscourseChatbot
           unless id.is_a?(String) && id.present? && id.bytesize <= 256 && @ids.add?(id)
             raise Bot::ChainLimitError, "Invalid tool call identifier"
           end
+          arguments = call.dig("function", "arguments").to_s
+          if arguments.bytesize > 16_384 || Mcp.binary_text?(arguments)
+            raise Bot::TokenBudgetError, "Tool arguments exceed the text budget"
+          end
         end
       end
 
@@ -114,6 +120,14 @@ module DiscourseChatbot
 
       def pending?
         required_name.present? && !@fulfilled
+      end
+
+      def current?
+        @used.each_value { |binding| verify!(binding) }
+        true
+      rescue BoundedHttp::Error
+        @failure = "unavailable"
+        false
       end
 
       def refusal
@@ -135,7 +149,7 @@ module DiscourseChatbot
         end
         removed = []
         @remote.keys.reverse_each do |name|
-          break if budget.fits?(parameters)
+          break if candidates.fits?(name) && budget.fits?(parameters)
           next if name == required_name || !parameters[:tools]
           unless parameters[:tools].any? { |tool|
                    (tool[:name] || tool.dig(:function, "name")) == name
@@ -196,6 +210,7 @@ module DiscourseChatbot
               ),
             cache_hits: execution.cache_hits,
             definition_tokens: candidates.definition_tokens,
+            sent_definition_tokens: budget.sent_definition_tokens,
             calls: execution.calls,
             peak_input: budget.peak,
             peak_bytes: budget.peak_bytes,
@@ -220,6 +235,7 @@ module DiscourseChatbot
           current = Binding.find_by(id: binding.id)
           audience = Audience.resolve(@opts)
           unless current && audience && audience.destination == @audience.destination &&
+                   audience.query == @audience.query && candidates.fits?(binding.local_name) &&
                    current.updated_at == binding.updated_at &&
                    current.fixed_arguments == binding.fixed_arguments &&
                    current.server.generation == binding.server.generation &&

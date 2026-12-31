@@ -3,11 +3,11 @@
 module DiscourseChatbot
   module Mcp
     class Budget
-      attr_reader :calls, :seconds, :evidence, :peak, :total, :peak_bytes
+      attr_reader :calls, :seconds, :evidence, :peak, :total, :peak_bytes, :sent_definition_tokens
 
       # Estimate, never billed usage. Count non-ASCII bytes at full weight.
       def self.tokens(value)
-        text = value.is_a?(String) ? value : JSON.generate(value)
+        text = value.is_a?(String) ? value : value.to_json
         (text.bytesize + text.count("^ \t\r\n!-~") + (text.bytesize - text.length) + 1) / 2
       end
 
@@ -19,6 +19,7 @@ module DiscourseChatbot
 
       def initialize
         @calls = @evidence = @peak = @total = @peak_bytes = 0
+        @sent_definition_tokens = 0
         @seconds = 0.0
       end
 
@@ -31,13 +32,12 @@ module DiscourseChatbot
       end
 
       def allowance(binding)
-        reserved = [SiteSetting.chatbot_chain_of_thought_max_tool_calls - @calls - 1, 0].max
-        [
-          binding.max_result_tokens,
-          SiteSetting.chatbot_mcp_result_tokens,
-          SiteSetting.chatbot_mcp_evidence_tokens - @evidence - [remaining_calls - 1, 0].max * 20 -
-            reserved,
-        ].min
+        remaining_ids = [SiteSetting.chatbot_chain_of_thought_max_tool_calls - @calls - 1, 0].max
+        # Keep room for a minimal JSON status per ID, then reserve more if the first result fits.
+        available = SiteSetting.chatbot_mcp_evidence_tokens - @evidence - remaining_ids
+        subsequent = (remaining_calls - 1).clamp(0, remaining_ids)
+        reserved = [subsequent * 19, [available - 32, 0].max].min
+        [binding.max_result_tokens, SiteSetting.chatbot_mcp_result_tokens, available - reserved].min
       end
 
       def measure
@@ -65,8 +65,8 @@ module DiscourseChatbot
         text
       end
 
-      def fits?(parameters)
-        serialized = JSON.generate(parameters)
+      # The answer client uses Rails JSON escaping for the complete request.
+      def fits?(parameters, serialized = parameters.to_json)
         output =
           (
             parameters[:max_output_tokens] || parameters[:max_completion_tokens] ||
@@ -78,11 +78,14 @@ module DiscourseChatbot
       end
 
       def record!(parameters)
-        unless fits?(parameters)
+        input = parameters.to_json
+        unless fits?(parameters, input)
           raise Bot::TokenBudgetError, "Chatbot input exceeds its configured context limit"
         end
-        input = JSON.generate(parameters)
         tokens = Budget.tokens(input)
+        if parameters[:tools].present?
+          @sent_definition_tokens = [@sent_definition_tokens, Budget.tokens(parameters[:tools])].max
+        end
         @peak = [@peak, tokens].max
         @peak_bytes = [@peak_bytes, input.bytesize].max
         @total += tokens

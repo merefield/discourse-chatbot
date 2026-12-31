@@ -23,5 +23,9 @@ module DiscourseChatbot
     def self.active?
       SiteSetting.chatbot_enabled && SiteSetting.chatbot_mcp_enabled
     end
+
+    def self.binary_text?(text)
+      text.match?(%r{data:[^\s,]*;base64,|[A-Za-z0-9+/]{512,}={0,2}}i)
+    end
   end
 end

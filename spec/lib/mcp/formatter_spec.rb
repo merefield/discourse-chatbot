@@ -37,6 +37,11 @@ RSpec.describe DiscourseChatbot::Mcp::Formatter do
     expect(result.rows.size).to eq(2)
     expect(result.content).not_to include("redundant", "Discarded")
     expect(result.dropped).to eq(3)
+    expect(result.summary[:truncation_reasons]).to contain_exactly(
+      "duplicate",
+      "missing_text",
+      "result_count",
+    )
   end
 
   it "rejects local and unsafe sources, unrelated binary blocks, invalid mapping and empty data distinctly" do
@@ -65,6 +70,7 @@ RSpec.describe DiscourseChatbot::Mcp::Formatter do
     result = format_result({ "structuredContent" => { "matches" => [long] } }, tokens: 128)
     expect(result.sources).to eq([url])
     expect(result.summary[:tokens]).to be <= 128
+    expect(result.summary[:truncation_reasons]).to eq(["result_tokens"])
     expect(result.content).to be_valid_encoding
     expect(JSON.parse(result.content).fetch("passages").first).to include(
       "title" => "Guide",
@@ -85,5 +91,13 @@ RSpec.describe DiscourseChatbot::Mcp::Formatter do
       DiscourseChatbot::Mcp::Error,
       "invalid_mapping",
     )
+  end
+
+  it "keeps binary data out of optional titles and links as well as text blocks" do
+    binary = "x" * 600
+    rows = [row.merge("heading" => binary, "href" => "https://docs.example.org/#{binary}")]
+    result = format_result({ "structuredContent" => { "matches" => rows } })
+    expect(result.sources).to be_empty
+    expect(result.content).not_to include(binary)
   end
 end

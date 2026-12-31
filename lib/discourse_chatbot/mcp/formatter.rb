@@ -4,7 +4,14 @@ module DiscourseChatbot
   module Mcp
     class Formatter
       Result =
-        Struct.new(:content, :rows, :dropped, :truncated, keyword_init: true) do
+        Struct.new(
+          :content,
+          :rows,
+          :dropped,
+          :truncated,
+          :truncation_reasons,
+          keyword_init: true,
+        ) do
           def sources
             rows.pluck(:url).compact.uniq
           end
@@ -15,6 +22,7 @@ module DiscourseChatbot
               dropped: dropped,
               tokens: Budget.tokens(content),
               truncated: truncated,
+              truncation_reasons: truncation_reasons,
             }
           end
         end
@@ -47,26 +55,43 @@ module DiscourseChatbot
         raise Error, :empty if rows.empty?
         kept = []
         seen = Set.new
-        truncated = false
+        reasons = Set.new
         rows.each do |row|
-          break if kept.size >= @max_results
+          if kept.size >= @max_results
+            reasons << "result_count"
+            break
+          end
           text = field(row, @mapping.fetch("text", "$"))
-          next unless text.is_a?(String) && text.present? && !binary?(text)
+          if !text.is_a?(String) || text.blank?
+            reasons << "missing_text"
+            next
+          end
+          if Mcp.binary_text?(text)
+            reasons << "binary"
+            next
+          end
           text = text.strip
-          next if seen.include?(text)
+          if seen.include?(text)
+            reasons << "duplicate"
+            next
+          end
           url = source(field(row, @mapping["url"]))
-          next if @strict && !url
+          if @strict && !url
+            reasons << "missing_source"
+            next
+          end
           title = field(row, @mapping["title"])
+          title = nil if title.is_a?(String) && Mcp.binary_text?(title)
           entry = {
             text: text,
             title: title.is_a?(String) ? title.strip.first(200).presence : nil,
             url: url,
           }.compact
           if !fits?(kept + [entry], rows.size)
+            reasons << "result_tokens"
             break if kept.any?
             entry = shorten(entry, rows.size)
             raise Error, :evidence_limit unless entry
-            truncated = true
           end
           seen << text
           kept << entry
@@ -76,7 +101,8 @@ module DiscourseChatbot
           content: render(kept, rows.size),
           rows: kept,
           dropped: rows.size - kept.size,
-          truncated: truncated || kept.size < rows.size,
+          truncated: reasons.any?,
+          truncation_reasons: reasons.to_a,
         )
       end
 
@@ -148,12 +174,8 @@ module DiscourseChatbot
           end
       end
 
-      def binary?(text)
-        text.match?(%r{data:[^\s,]*;base64,|[A-Za-z0-9+/]{512,}={0,2}}i)
-      end
-
       def source(value)
-        return unless value.is_a?(String) && value.bytesize <= 2048
+        return unless value.is_a?(String) && value.bytesize <= 2048 && !Mcp.binary_text?(value)
         uri = URI.parse(value)
         return unless uri.is_a?(URI::HTTPS) && uri.host.present? && !uri.userinfo && uri.port == 443
         # Forum provenance belongs to the local search tool with its own post visibility checks.

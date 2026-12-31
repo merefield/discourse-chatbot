@@ -20,6 +20,15 @@ RSpec.describe DiscourseChatbot::Mcp::Execution do
 
   after { execution.close }
 
+  it "can retain the first short result even when only the minimum evidence allowance is available" do
+    SiteSetting.chatbot_mcp_evidence_tokens = 64
+    serve_catalogue(server.endpoint, tools: []) do |request, _|
+      rpc_reply(request, { content: [{ type: "text", text: "Eight" }] })
+    end
+    expect(execution.run(binding, input) { true }.content).to include("Eight")
+    expect(execution.budget.evidence).to be <= 64
+  end
+
   it "counts three unsuccessful read-only attempts, independently of another alias or input" do
     other = bind_tool(binding.tool, local_name: "guide")
     serve_catalogue(server.endpoint, tools: [], calls: calls) do |request, _|

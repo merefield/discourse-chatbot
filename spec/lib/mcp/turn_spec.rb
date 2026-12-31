@@ -26,6 +26,8 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
     }
   end
   let(:requests) { [] }
+  let(:wire_sizes) { [] }
+  let(:provider_items) { [] }
   let(:source) { "https://docs.example.org/setup" }
   let(:passage) { "Install the product with the setup wizard." }
   let(:reply_text) { "#{passage} #{source}" }
@@ -79,6 +81,7 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
       :post,
       %r{\Ahttps://api.openai.com/v1/(chat/completions|responses)\z},
     ).to_return do |request|
+      wire_sizes << request.body.bytesize
       requests << JSON.parse(request.body)
       hook&.call(requests.size)
       step = steps.shift
@@ -110,7 +113,7 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
                 },
               ]
             end
-          { status: "completed", output: output }
+          { status: "completed", output: provider_items + output }
         else
           message =
             calls ? { role: "assistant", tool_calls: calls } : { role: "assistant", content: step }
@@ -138,6 +141,34 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
   end
 
   %w[gpt-4.1-mini gpt-6-sol].each do |model_name|
+    it "measures the escaped #{model_name} payload and keeps a response per omitted call" do
+      SiteSetting.chatbot_open_ai_model_low_trust = model_name
+      help.update!(purpose: "Help & <guidance>")
+      serve_help([{ excerpt: "Safety & setup. " * 3_000, href: source }])
+      model({ "mcp_help" => { query: "A & B" } }, "No details.")
+      answer
+      details = DiscourseChatbot::Mcp::Event.last.details
+      expect(details["peak_bytes"]).to eq(wire_sizes.max)
+      expect(details["peak_input"]).to eq(
+        requests.map { |request| DiscourseChatbot::Mcp::Budget.tokens(request.to_json) }.max,
+      )
+      expect(details["sent_definition_tokens"]).to eq(
+        DiscourseChatbot::Mcp::Budget.tokens(requests.first.fetch("tools").to_json),
+      )
+      SiteSetting.chatbot_mcp_request_bytes = wire_sizes.first + 400
+      model({ "mcp_help" => { query: "A & B" } }, "No details.")
+      expect(answer[:reply]).to eq("No details.")
+      outputs = requests.last["input"] || requests.last["messages"]
+      output =
+        outputs.select { |item| item["type"] == "function_call_output" || item["role"] == "tool" }
+      expect(output.size).to eq(1)
+      expect(output.first["call_id"] || output.first["tool_call_id"]).to eq("call_3_0")
+      expect(JSON.parse(output.first["output"] || output.first["content"])).to eq(
+        "status" => "omitted",
+      )
+      expect(wire_sizes.last).to be <= SiteSetting.chatbot_mcp_request_bytes
+    end
+
     it "runs a bounded two-server batch on #{model_name} with no external decision dependency" do
       SiteSetting.chatbot_open_ai_model_low_trust = model_name
       DiscourseChatbot::DecisionClient.expects(:new).never
@@ -234,6 +265,66 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
     [first, second].each do |server|
       expect(a_request(:post, server.endpoint)).to have_been_made.twice
     end
+  end
+
+  it "stops a previously approved lookup after its fixed arguments or shared cap change" do
+    support.add(member)
+    model({ "mcp_manuals" => { term: "product" } }, "No details.") do |index|
+      if index == 1
+        manuals.update!(fixed_arguments: manuals.fixed_arguments.merge("collections" => ["guides"]))
+      end
+    end
+    answer
+    expect(requests.last.to_json).to include("revoked")
+    model({ "mcp_manuals" => { term: "product" } }, "No details.") do |index|
+      SiteSetting.chatbot_mcp_candidate_limit = 1 if index == 3
+    end
+    answer
+    expect(requests.last.to_json).to include("revoked")
+    expect(names(requests.last)).to eq(%w[calculate mcp_help])
+    expect(a_request(:post, second.endpoint)).to have_been_made.twice
+  end
+
+  it "withdraws a result when its audience changes during answer generation" do
+    serve_help
+    model({ "mcp_help" => { query: "setup" } }, reply_text) do |index|
+      topic.update!(category: Fabricate(:category)) if index == 2
+    end
+    expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.unavailable"))
+    expect(DiscourseChatbot::Mcp::Event.last.details["failure"]).to eq("unavailable")
+  end
+
+  it "keeps Responses reasoning references and valid call pairs without unrelated file or image output" do
+    SiteSetting.chatbot_open_ai_model_low_trust = "gpt-6-sol"
+    provider_items.concat(
+      [
+        { type: "reasoning", id: "rs_1", summary: [], encrypted_content: "binary reasoning" },
+        { type: "image_generation_call", id: "img_1", result: "binary image" },
+        {
+          type: "message",
+          role: "assistant",
+          content: [{ type: "output_file", file_id: "file_1" }],
+        },
+      ],
+    )
+    serve_help
+    model({ "mcp_help" => { query: "setup" } }, reply_text)
+    expect(answer[:reply]).to eq(reply_text)
+    input = requests.last.fetch("input")
+    expect(input.last(3).pluck("type")).to eq(%w[reasoning function_call function_call_output])
+    expect(input[-3]["id"]).to eq("rs_1")
+    expect(input.last(2).pluck("call_id")).to eq(%w[call_1_0 call_1_0])
+    expect(input.to_json).not_to include("binary image", "binary reasoning", "file_1")
+  end
+
+  it "does not trust a discarded section that shares a path with a retained source" do
+    retained = "#{source}#setup"
+    dropped = "#{source}#other"
+    help.update!(max_results: 1)
+    serve_help([{ excerpt: passage, href: retained }, { excerpt: "Other", href: dropped }])
+    model({ "mcp_help" => { query: "setup" } }, dropped, retained)
+    expect(answer[:reply]).to eq(retained)
+    expect(requests.length).to eq(3)
   end
 
   it "keeps an offline optional service isolated and refuses model overrides of fixed filters" do
