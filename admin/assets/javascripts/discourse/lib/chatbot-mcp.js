@@ -19,6 +19,10 @@ export function formatJson(data) {
   return JSON.stringify(data, null, 2);
 }
 
+export function failureMessage(code) {
+  return i18n(`chatbot.mcp.failures.${code}`);
+}
+
 export function fieldsFor(tool) {
   const schema = tool.input_schema;
   return Object.entries(schema.properties || {}).map(([id, spec]) => ({

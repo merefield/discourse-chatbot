@@ -31,15 +31,20 @@ module DiscourseChatbot
         binding = Binding.find_by(id: id)
         execution = Execution.new
         check!(binding, version)
-        result = execution.run(binding, input) { check!(Binding.find_by(id: id), version) }
+        result =
+          execution.run(binding, input) do
+            ActiveRecord::Base.uncached { check!(Binding.find_by(id: id), version) }
+          end
+        excerpt =
+          result.rows.map { |row| [row[:title], row[:text]].compact.join("\n") }.join("\n\n")
         store(
           status: "complete",
           sources: result.sources,
-          excerpt: result.content.first(1200),
+          excerpt: excerpt.truncate(1200),
           **execution.calls.last,
         )
       rescue BoundedHttp::Error => error
-        store(status: "failed", failure: error.code)
+        store(**(execution&.calls&.last || {}), status: "failed", failure: error.code)
       ensure
         execution&.close
       end

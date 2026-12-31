@@ -7,13 +7,15 @@ import { service } from "@ember/service";
 import AdminConfigAreaCard from "discourse/admin/components/admin-config-area-card";
 import AdminConfigAreaEmptyList from "discourse/admin/components/admin-config-area-empty-list";
 import { popupAjaxError } from "discourse/lib/ajax-error";
-import { and, not, or } from "discourse/truth-helpers";
+import { and, eq, not, or } from "discourse/truth-helpers";
 import DButton from "discourse/ui-kit/d-button";
 import DPageSubheader from "discourse/ui-kit/d-page-subheader";
 import { i18n } from "discourse-i18n";
+import McpCall from "discourse/plugins/discourse-chatbot/discourse/components/mcp-call";
 import McpEffective from "discourse/plugins/discourse-chatbot/discourse/components/mcp-effective";
 import McpPolicies from "discourse/plugins/discourse-chatbot/discourse/components/mcp-policies";
 import {
+  failureMessage,
   formatJson,
   request,
 } from "discourse/plugins/discourse-chatbot/discourse/lib/chatbot-mcp";
@@ -24,6 +26,26 @@ function status(server) {
 
 function timeLabel(value) {
   return value ? new Date(value).toLocaleString() : i18n("chatbot.mcp.none");
+}
+
+function eventLabel(entry) {
+  const { details } = entry;
+  const time = timeLabel(entry.created_at);
+  if (entry.action === "turn") {
+    return i18n("chatbot.mcp.turn", {
+      time,
+      selected: details.selected_count,
+      excluded: details.excluded_count,
+      peak: details.peak_input,
+      retained: details.evidence_tokens,
+    });
+  }
+  return i18n("chatbot.mcp.change", {
+    time,
+    action: i18n(`chatbot.mcp.actions.${entry.action}`),
+    id: details.id,
+    kind: i18n(`chatbot.mcp.records.${details.kind}`),
+  });
 }
 
 function names(ids, records) {
@@ -165,9 +187,14 @@ export default class McpDashboard extends Component {
                 bytes=server.last_bytes
               }}</p>
           {{/if}}
-          {{#if server.last_error}}
-            <p class="alert alert-warning">{{server.last_error}}
-              {{timeLabel server.retry_at}}</p>
+          {{#if (or server.last_error (eq server.status "backoff"))}}
+            <p class="alert alert-warning">
+              {{#if server.last_error}}{{failureMessage
+                  server.last_error
+                }}{{/if}}
+              {{#if (eq server.status "backoff")}}
+                {{i18n "chatbot.mcp.retry" time=(timeLabel server.retry_at)}}
+              {{/if}}</p>
           {{/if}}
           {{#each server.bindings as |binding|}}
             <p>
@@ -195,7 +222,11 @@ export default class McpDashboard extends Component {
             />
             <DButton
               @action={{fn this.refresh server}}
-              @disabled={{or (not server.enabled) (not @model.enabled)}}
+              @disabled={{or
+                (not server.enabled)
+                (not @model.enabled)
+                (eq server.status "backoff")
+              }}
               @label="chatbot.mcp.test_connection"
             />
             <DButton
@@ -219,7 +250,13 @@ export default class McpDashboard extends Component {
     <details>
       <summary>{{i18n "chatbot.mcp.diagnostics"}}</summary>
       {{#each @model.events as |entry|}}
-        <pre>{{formatJson entry}}</pre>
+        <details>
+          <summary>{{eventLabel entry}}</summary>
+          {{#each entry.details.calls as |call|}}
+            <McpCall @data={{call}} @servers={{@model.servers}} />
+          {{/each}}
+          <pre>{{formatJson entry}}</pre>
+        </details>
       {{/each}}
     </details>
   </template>

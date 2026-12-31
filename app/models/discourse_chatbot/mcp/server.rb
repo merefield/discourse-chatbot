@@ -56,6 +56,7 @@ module DiscourseChatbot
 
       def status
         return "disabled" unless enabled
+        return "backoff" if retry_at&.future?
         return "refreshing" if refreshing?
         return "expired" if expired?
         return "stale" if last_error.present?

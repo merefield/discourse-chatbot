@@ -107,7 +107,11 @@ RSpec.describe DiscourseChatbot::Mcp::Execution do
     )
     expect(server.reload.retry_at).to be_within(2.seconds).of(75.seconds.from_now)
     expect(server.blocked?).to be(true)
+    expect(server.status).to eq("backoff")
     expect(server.enqueue_refresh).to eq(false)
     expect(calls.pluck("method")).to eq(%w[server/discover tools/call])
+    freeze_time 76.seconds.from_now
+    expect(server.status).to eq("ready")
+    expect(server.blocked?).to eq(false)
   end
 end

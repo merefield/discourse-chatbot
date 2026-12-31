@@ -134,7 +134,13 @@ module("Integration | Component | Chatbot MCP", function (hooks) {
         status: "complete",
         excerpt: "Ten",
         tokens: 11,
-        truncated: false,
+        sources: ["https://guides.example.org/ten"],
+        raw_bytes: 1352,
+        duration_ms: 82,
+        results: 1,
+        dropped: 2,
+        truncated: true,
+        truncation_reasons: ["result_tokens"],
       })
     );
     await render(<template><McpTest @binding={{binding}} /></template>);
@@ -144,6 +150,28 @@ module("Integration | Component | Chatbot MCP", function (hooks) {
     await formKit().submit();
     assert.deepEqual(submitted.sample_input, { number: 10 });
     assert.dom("details pre").includesText("Ten");
-    assert.dom("details pre").includesText("11");
+    assert.dom(".chatbot-mcp__call").includesText("11");
+    assert.dom(".chatbot-mcp__call").includesText("1352");
+    assert
+      .dom(".chatbot-mcp__call")
+      .includesText(i18n("chatbot.mcp.truncation.result_tokens"));
+    assert.dom("details code").hasText("https://guides.example.org/ten");
+  });
+
+  test("a failed sample explains connection permissions without displaying a raw response", async function (assert) {
+    const binding = { id: 10, exposed_inputs: [] };
+    pretender.post("/chatbot/admin/mcp/bindings/10/test.json", () =>
+      response({ id: "sample" })
+    );
+    pretender.get("/chatbot/admin/mcp/tests/sample.json", () =>
+      response({ status: "failed", failure: "unauthorized" })
+    );
+    await render(<template><McpTest @binding={{binding}} /></template>);
+    await click("details summary");
+    await formKit().submit();
+    assert
+      .dom(".chatbot-mcp__call")
+      .includesText(i18n("chatbot.mcp.failures.unauthorized"));
+    assert.dom("details pre").doesNotExist();
   });
 });

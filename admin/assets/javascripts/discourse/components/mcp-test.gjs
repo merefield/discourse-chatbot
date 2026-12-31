@@ -5,6 +5,7 @@ import Form from "discourse/components/form";
 import { extractError } from "discourse/lib/ajax-error";
 import discourseLater from "discourse/lib/later";
 import { i18n } from "discourse-i18n";
+import McpCall from "discourse/plugins/discourse-chatbot/discourse/components/mcp-call";
 import {
   formatJson,
   request,
@@ -13,6 +14,7 @@ import {
 export default class McpTest extends Component {
   @tracked busy = false;
   @tracked result;
+  @tracked message;
 
   data = {
     sample: formatJson(
@@ -25,7 +27,8 @@ export default class McpTest extends Component {
   @action
   async run({ sample }) {
     this.busy = true;
-    this.result = i18n("chatbot.mcp.wait");
+    this.result = null;
+    this.message = i18n("chatbot.mcp.wait");
     try {
       const { id } = await request(
         `bindings/${this.args.binding.id}/test`,
@@ -40,14 +43,15 @@ export default class McpTest extends Component {
         }
         const result = await request(`tests/${id}`);
         if (result.status !== "pending") {
-          this.result = formatJson(result);
+          this.message = null;
+          this.result = result;
           return;
         }
         await new Promise((resolve) => discourseLater(resolve, 1000));
       }
-      this.result = i18n("chatbot.mcp.timeout");
+      this.message = i18n("chatbot.mcp.timeout");
     } catch (error) {
-      this.result =
+      this.message =
         error instanceof SyntaxError
           ? i18n("chatbot.mcp.invalid_json")
           : extractError(error);
@@ -72,7 +76,10 @@ export default class McpTest extends Component {
         </form.Field>
         <form.Submit @disabled={{this.busy}} @label="chatbot.mcp.run" />
       </Form>
-      {{#if this.result}}<pre aria-live="polite">{{this.result}}</pre>{{/if}}
+      <div aria-live="polite">
+        {{#if this.message}}<p>{{this.message}}</p>{{/if}}
+        {{#if this.result}}<McpCall @data={{this.result}} />{{/if}}
+      </div>
     </details>
   </template>
 }
