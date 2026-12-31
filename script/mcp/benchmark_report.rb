@@ -10,7 +10,7 @@ module DiscourseChatbot
         @rows = []
         @environment = {
           seed: seed,
-          command: "RAILS_ENV=test bin/rails chatbot:mcp:benchmark",
+          command: "RAILS_ENV=test LOAD_PLUGINS=1 bin/rails chatbot:mcp:benchmark",
           estimator: "ceil(ASCII bytes / 2) plus non-ASCII bytes, including JSON wrappers",
           mode: "offline fixtures only",
         }
@@ -103,10 +103,10 @@ module DiscourseChatbot
             "",
             "## Serialised turns",
             "",
-            "Definition estimates exclude the existing local function. Prompt estimates include it. Each batch repeats one lookup with a new call ID and checks the paired status. Savings compare bytes of results and estimated definition tokens. The JSON report includes the full breakdown.",
+            "Definition estimates exclude the existing local function. Prompt estimates include it. Full fields and projected use the same approved aliases and purposes before and after pinning filters and hiding unused inputs. Each batch repeats one lookup with a new call ID and checks the paired status. Savings compare bytes of results and estimated definition tokens. The JSON report includes the full breakdown.",
             "",
-            "| Servers | Tools each | Approval | API | Selector | Mode | Input bytes per result | Naïve | Eligible | Bounded | Callable | Sent | Definition saving % | Selector calls | Selector bytes | Raw bytes | Kept bytes | Result saving % | Peak tokens | Total tokens | Sources |",
-            "|---:|---:|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+            "| Servers | Tools each | Approval | API | Selector | Mode | Input bytes per result | Naïve | Full fields | Projected | Bounded | Callable | Sent | Definition saving % | Selector calls | Selector bytes | Raw bytes | Kept bytes | Result saving % | Peak tokens | Total tokens | Sources |",
+            "|---:|---:|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
           ],
         )
         rows.each do |row|
@@ -119,6 +119,7 @@ module DiscourseChatbot
                 :mode,
                 :synthetic_bytes,
                 :naive_tokens,
+                :unprojected_eligible_tokens,
                 :eligible_tokens,
                 :locally_bounded_tokens,
                 :filtered_tokens,

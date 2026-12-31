@@ -76,6 +76,16 @@ module DiscourseChatbot
             @case = @scale.merge(approval: approval, approved: n)
             local = Bot.new(@site.opts, true, answer_client: @client).callable_tool_names - LOCAL
             @eligible = costs(@peers.approved.keys)
+            @unprojected =
+              serialized_costs(
+                @peers.approved.values.map do |binding|
+                  {
+                    "name" => binding.local_name,
+                    "description" => binding.purpose,
+                    "parameters" => binding.tool.input_schema,
+                  }
+                end,
+              )
             @bounded = costs(local)
             if baseline
               @report.timings << @case.merge(
@@ -277,6 +287,7 @@ module DiscourseChatbot
           result_stats,
           synthetic_bytes: bytes,
           naive_tokens: @full[api],
+          unprojected_eligible_tokens: @unprojected[api],
           eligible_tokens: @eligible[api],
           locally_bounded_tokens: @bounded[api],
           locally_bounded_count: local.size,

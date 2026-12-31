@@ -15,6 +15,11 @@ RSpec.describe DiscourseChatbot::Mcp::OfflineBenchmark do
     expect(report.rows.pluck(:tool_recall).compact.uniq).to eq([1.0])
     expect(report.rows.pluck(:definition_tokens).max).to be <= 2000
     expect(report.rows.pluck(:retained_tokens).max).to be <= 3000
+    off.each do |row|
+      next if row[:approval] == "zero"
+      expect(row[:eligible_tokens]).to be < row[:unprojected_eligible_tokens]
+      expect(row[:unprojected_eligible_tokens]).to be < row[:naive_tokens]
+    end
     expect(report.markdown).to include("Offline", "Median", "p95")
     expect(DiscourseChatbot::Mcp::Server.count).to eq(0)
   end
