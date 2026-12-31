@@ -55,6 +55,7 @@ class CreateChatbotMcpTables < ActiveRecord::Migration[7.2]
       t.jsonb :group_ids, null: false, default: []
       t.jsonb :category_ids, null: false, default: []
       t.jsonb :channel_ids, null: false, default: []
+      t.boolean :allow_prefetch, null: false, default: false
       t.boolean :allow_pm, null: false, default: false
       t.boolean :allow_dm, null: false, default: false
       t.boolean :public_data, null: false, default: false

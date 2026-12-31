@@ -89,6 +89,14 @@ module DiscourseChatbot
           raise Error, :invalid_audience
         end
         raise Error, :review_required if enabled && !approved?
+        if allow_prefetch &&
+             (
+               !exposed_inputs.is_a?(Array) || exposed_inputs.size != 1 ||
+                 definition.dig("parameters", "properties", exposed_inputs.first, "type") !=
+                   "string"
+             )
+          raise Error, :invalid_prefetch
+        end
         raise Error, :invalid_mapping unless Formatter.valid_mapping?(result_mapping)
         if fixed_arguments.to_json.bytesize > 16_384 ||
              Budget.definition_cost(definition) > SiteSetting.chatbot_mcp_definition_tokens

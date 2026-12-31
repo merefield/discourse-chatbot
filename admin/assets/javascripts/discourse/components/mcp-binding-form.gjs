@@ -94,6 +94,7 @@ export default class McpBindingForm extends Component {
         priority: Number(values.priority),
         enabled: Boolean(values.enabled),
         public_data: Boolean(values.public_data),
+        allow_prefetch: Boolean(values.allow_prefetch),
         allow_pm: Boolean(values.allow_pm),
         allow_dm: Boolean(values.allow_dm),
         category_ids: (values.category_ids || []).map(Number),
@@ -269,6 +270,15 @@ export default class McpBindingForm extends Component {
               as |field|
             >
               <field.Control @multiple={{true}} @options={{this.fields}} />
+            </form.Field>
+            <form.Field
+              @name="allow_prefetch"
+              @title={{i18n "chatbot.mcp.prefetch"}}
+              @type="checkbox"
+              @description={{i18n "chatbot.mcp.prefetch_help"}}
+              as |field|
+            >
+              <field.Control />
             </form.Field>
             <p>{{i18n "chatbot.mcp.fixed_help"}}</p>
             {{#each this.fields as |field|}}

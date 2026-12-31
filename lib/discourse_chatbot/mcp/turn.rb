@@ -55,11 +55,12 @@ module DiscourseChatbot
 
       def prefetch_call
         binding = @remote[required_name]
-        return unless binding && binding.exposed_inputs.one?
+        return unless binding&.allow_prefetch && binding.exposed_inputs.one?
+        return if %w[pm dm].include?(@audience.destination.first)
         key = binding.exposed_inputs.first
         return unless binding.definition.dig("parameters", "properties", key, "type") == "string"
         query = @audience.query.strip
-        return if query.blank? || query.bytesize > 2048
+        return if query.blank? || query.bytesize > 2048 || query.match?(/\[quote|^>/i)
         {
           "id" => "call_#{SecureRandom.hex(10)}",
           "type" => "function",

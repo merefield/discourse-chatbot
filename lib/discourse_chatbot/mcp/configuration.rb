@@ -15,6 +15,7 @@ module DiscourseChatbot
         group_ids
         category_ids
         channel_ids
+        allow_prefetch
         allow_pm
         allow_dm
         public_data

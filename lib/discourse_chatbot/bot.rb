@@ -88,7 +88,8 @@ module ::DiscourseChatbot
       entries = Array(@initial_inner_thoughts) + Array(@inner_thoughts)
       return entries unless @mcp
       entries.reject do |entry|
-        entry[:tool_calls] || entry[:role] == "tool" || entry[:type] == "reasoning_summary"
+        entry[:tool_calls] || entry[:role] == "tool" ||
+          %w[reasoning_summary advanced_local_reasoning_review].include?(entry[:type])
       end
     end
 

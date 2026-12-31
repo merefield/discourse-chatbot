@@ -56,19 +56,23 @@ module DiscourseChatbot
       def supports?(answer, urls)
         cited = relevant.select { |row| urls.include?(row[:url]) }
         return false if cited.empty? || (urls - cited.pluck(:url)).any?
-        claims = answer.gsub(%r{https?://[^\s)]+}, "").gsub(/\[([^\]]+)\]\(\)/, "")
-        passages = cited.map { |row| normalize(row[:text]) }
-        fragments = claims.split(/[.!?\n]+(?:\s|$)/).map { |part| normalize(part) }.reject(&:blank?)
-        (@terms & self.class.words(claims)).any? &&
-          fragments.all? do |fragment|
-            passages.any? { |passage| " #{passage} ".include?(" #{fragment} ") }
+        claims = urls.uniq.reduce(answer) { |text, url| text.gsub(url, "") }
+        return false if (@terms & self.class.words(claims)).empty?
+
+        # A substring can reverse the meaning of a sentence by dropping a qualification.
+        passages =
+          cited.flat_map do |row|
+            phrases = sentences(row[:text])
+            phrases.pop if row[:truncated] && phrases.last&.end_with?("…")
+            phrases
           end
+        (sentences(claims) - passages).empty?
       end
 
       private
 
-      def normalize(text)
-        text.downcase.scan(/[[:alnum:]]+/).join(" ")
+      def sentences(text)
+        text.split(/(?<=[.!?。！？])\s+|\n+/).map(&:squish).reject(&:blank?)
       end
     end
   end

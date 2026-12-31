@@ -305,6 +305,9 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
   it "uses a single-query prefetch for the last available iteration and never offers another tool" do
     SiteSetting.chatbot_chain_of_thought_max_iterations = 1
     require_help
+    expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.unavailable"))
+    expect(a_request(:post, first.endpoint)).to have_been_made.twice
+    help.update!(allow_prefetch: true)
     serve_help { |params| expect(params.fetch("arguments")).to eq("query" => post.raw) }
     model(reply_text)
     expect(answer[:reply]).to eq(reply_text)
