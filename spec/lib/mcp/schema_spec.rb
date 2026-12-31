@@ -62,4 +62,31 @@ RSpec.describe DiscourseChatbot::Mcp::Schema do
       )
     end
   end
+
+  it "rejects over-nested arguments and does not use a remote reference resolver" do
+    schema = described_class.new(definition["inputSchema"], ["query"], {})
+    input = 17.times.reduce("query") { |item| [item] }
+    expect { schema.arguments("query" => input) }.to raise_error(
+      DiscourseChatbot::Mcp::Error,
+      "invalid_arguments",
+    )
+    document = {
+      "type" => "object",
+      "properties" => {
+        "entry" => {
+          "$ref" => "https://example.org/schema",
+        },
+      },
+    }
+    expect(described_class.valid_output?(document, { "entry" => 1 })).to be(false)
+    expect(a_request(:any, "https://example.org/schema")).not_to have_been_made
+  end
+
+  it "respects the original output schema when a compatible result contains extra metadata" do
+    schema = { "type" => "object", "properties" => { "name" => { "type" => "string" } } }
+    data = { "name" => "guide", "version" => 2 }
+    expect(described_class.valid_output?(schema, data)).to be(true)
+    schema["additionalProperties"] = false
+    expect(described_class.valid_output?(schema, data)).to be(false)
+  end
 end

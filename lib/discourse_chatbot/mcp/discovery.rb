@@ -19,7 +19,12 @@ module DiscourseChatbot
         end
         @started = Mcp.now
         @connection = Connection.new(@server)
-        snapshot = @connection.catalogue.map { |entry| Tool.snapshot(entry) }
+        checked = {}
+        snapshot =
+          @connection.catalogue.map do |entry|
+            raise Error, :timeout if Mcp.now - @started > @server.timeout_seconds
+            Tool.snapshot(entry, checked: checked)
+          end
         names = snapshot.pluck(:remote_name)
         raise Error, :duplicate_tool if names.uniq.length != names.length
         finish { publish(snapshot, names) }

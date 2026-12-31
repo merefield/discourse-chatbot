@@ -97,6 +97,49 @@ RSpec.describe DiscourseChatbot::Mcp::Connection do
         expect(a_request(:post, "https://b.example.org")).not_to have_been_made
       end
 
+      it "parses multiple SSE frames across arbitrary network chunk boundaries" do
+        split_chunks =
+          Module.new do
+            def perform(env, &operation)
+              callback = env.request.on_data
+              env.request.on_data =
+                proc do |data, size, response|
+                  data
+                    .bytes
+                    .each_slice(7) { |bytes| callback.call(bytes.pack("C*"), size, response) }
+                end
+              super(env, &operation)
+            end
+          end
+        client.http.extend(split_chunks)
+        serve_catalogue(endpoint, tools: [definition], stream: true) do |request, _|
+          packet =
+            rpc_reply(request, { content: [{ type: "text", text: "A blue guide" }] }, stream: true)
+          packet[:body].prepend(
+            "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/message\"}\n\n",
+          )
+          packet
+        end
+        expect(client.catalogue).to eq([definition])
+        expect(client.call("search", { "query" => "blue" }).dig("content", 0, "text")).to eq(
+          "A blue guide",
+        )
+      end
+
+      it "uses a single absolute deadline and refuses an already exhausted budget" do
+        expect { client.call("search", { "query" => "blue" }, seconds: 0) }.to raise_error(
+          DiscourseChatbot::Mcp::Error,
+          "timeout",
+        )
+        expect(a_request(:any, endpoint)).not_to have_been_made
+      end
+
+      it "uses the platform address checks before connecting" do
+        FinalDestination::TestHelper.stub_to_fail do
+          expect { client.catalogue }.to raise_error(DiscourseChatbot::Mcp::Error)
+        end
+      end
+
       it "stops reading when the decoded body is too large" do
         stub_request(:post, endpoint).to_return(
           status: 200,

@@ -40,13 +40,20 @@ module DiscourseChatbot
 
       def self.valid_output?(schema, data)
         return true unless schema
-        validator = new(schema, schema.fetch("properties", {}).keys, {})
+        validator = new(schema, schema.fetch("properties", {}).keys, {}, output: true)
         validator.valid_document?(data)
       rescue Error, NoMethodError, TypeError
         false
       end
 
-      def initialize(original, exposed, fixed)
+      def self.well_formed?(schema)
+        schema.is_a?(Hash) && JSONSchemer.draft202012.valid?(schema)
+      rescue StandardError
+        false
+      end
+
+      def initialize(original, exposed, fixed, output: false)
+        @output = output
         @original = original
         @nodes = 0
         @full = expand(original)
@@ -67,7 +74,7 @@ module DiscourseChatbot
           "required" => required & exposed,
           "additionalProperties" => false,
         }
-      rescue KeyError, TypeError, NoMethodError, JSON::GeneratorError
+      rescue KeyError, TypeError, NoMethodError, JSON::JSONError
         raise Error.new(:unsupported_schema), cause: nil
       end
 
@@ -79,7 +86,7 @@ module DiscourseChatbot
         complete = input.merge(@fixed)
         raise Error, :invalid_arguments unless valid_document?(complete)
         complete
-      rescue JSON::GeneratorError
+      rescue JSON::JSONError
         raise Error.new(:invalid_arguments), cause: nil
       end
 
@@ -133,7 +140,7 @@ module DiscourseChatbot
                    [true, false].include?(node.fetch("additionalProperties", false))
             raise Error, :unsupported_schema
           end
-          output["additionalProperties"] = false
+          output["additionalProperties"] = @output && node.fetch("additionalProperties", true)
         end
         output["items"] = expand(node.fetch("items"), depth + 1) if types.include?("array")
         raise Error, :unsupported_schema if depth.zero? && !JSONSchemer.valid_schema?(output)

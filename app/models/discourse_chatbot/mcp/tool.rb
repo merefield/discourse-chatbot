@@ -12,19 +12,30 @@ module DiscourseChatbot
         available && annotations["readOnlyHint"] != false && !annotations["destructiveHint"]
       end
 
-      def self.snapshot(entry)
+      def self.snapshot(entry, checked: {})
         raise Error, :invalid_catalogue unless entry.is_a?(Hash)
         name = entry["name"]
         input = entry["inputSchema"]
         output = entry["outputSchema"]
         annotations = entry.fetch("annotations", {})
-        raise Error, :invalid_catalogue if output && !output.is_a?(Hash)
+        if entry.key?("outputSchema") && (!output.is_a?(Hash) || output["type"] != "object")
+          raise Error, :invalid_catalogue
+        end
         if entry.key?("description") && !entry["description"].is_a?(String)
           raise Error, :invalid_catalogue
         end
         unless name.is_a?(String) && name.match?(/\A[a-zA-Z0-9_.-]{1,128}\z/) &&
                  input.is_a?(Hash) && input["type"] == "object" && annotations.is_a?(Hash)
           raise Error, :invalid_catalogue
+        end
+        [input, output].compact.each do |schema|
+          checked[schema] ||= Schema.well_formed?(schema)
+          raise Error, :invalid_catalogue unless checked[schema]
+        end
+        %w[readOnlyHint destructiveHint idempotentHint openWorldHint].each do |hint|
+          if annotations.key?(hint) && ![true, false].include?(annotations[hint])
+            raise Error, :invalid_catalogue
+          end
         end
         fields = {
           remote_name: name,

@@ -48,7 +48,8 @@ module DiscourseChatbot
         servers.each do |server|
           connection = Connection.new(server)
           begin
-            snapshot = connection.catalogue.map { |entry| Tool.snapshot(entry) }
+            checked = {}
+            snapshot = connection.catalogue.map { |entry| Tool.snapshot(entry, checked: checked) }
             raise "Incomplete catalogue" unless snapshot.size == size
           ensure
             connection.close
