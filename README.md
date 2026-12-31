@@ -5,6 +5,37 @@
 
 This README is the canonical reference for installing, configuring, operating, and troubleshooting Chatbot.
 
+## MCP quickstart
+
+**Leave the decision provider Off.** You can use multiple read-only MCP servers with the answering model you already use. Chatbot handles discovery, access, ranking, calls and context limits. The model chooses optional tools and writes one reply. You need no decision key, local embeddings or additional AI plugin.
+
+1. [Install or update Chatbot](#prerequisites) and run Discourse's normal migrations. Configure the [answering model](#model-providers), [member groups and quota](#access-and-quotas). Verify the member can already ask the bot in the intended category.
+2. In Chatbot settings, keep `chatbot_decision_provider` at **Off** (`none`) and turn on `chatbot_mcp_enabled`. MCP starts disabled. Existing [local tools](#tools-by-trust-level) stay available.
+3. Open **Admin → Plugins → Chatbot → MCP** (`/admin/plugins/discourse-chatbot/mcp`). Choose **Add server**, enter the full public HTTPS endpoint, choose authentication, enable the server and save. If it requires a credential, choose **Secret header** and supply the dedicated secret. The default header is `Authorization` with scheme `Bearer`.
+4. Use **Test connection and discover**, then **Reload status**. Open **Manage tools**. Discovery grants no access. Inspect the schema and verify with the operator that the tool is read-only. Leave everything else unbound.
+5. Choose **Add binding**. Give it a permanent alias such as `mcp_help` and write its purpose. Select the query field the model may supply, pin any filters using typed JSON values and enter the result paths. Select the Chatbot bands and destination. Only mark the data public-safe if every reader can see it. Preview the definition, confirm review, enable and save.
+6. Use **Test tool** with synthetic input, then **Effective tools** with a representative member and category. Ask a question there. Repeat for a second server. All server, binding and budget changes take effect at runtime.
+
+For example, two servers can both publish `search`. Give each use a distinct local name and map its own result paths.
+
+| Connection | Local tool | Model input | Pinned values | Who can use it |
+| --- | --- | --- | --- | --- |
+| A | `mcp_help` | `query` | None | All bands in Help |
+| B | `mcp_manuals` | `term` | `collections = ["manuals"]` and `include_archived = false` | All bands in Product Support |
+| B | `mcp_policies` | `term` | `collections = ["policies"]` and `include_archived = false` | Support group in a matching restricted area |
+
+To require the manual before answering, open **Required lookups**, select Product Support and `mcp_manuals`, choose **Required** and save. Leave Help without a rule for optional calls. Follow the [two-server walkthrough](docs/mcp.md#configure-two-servers) for result mapping, restricted audiences and strict citations. See [operations and rollback](docs/mcp.md#operate-and-troubleshoot), [optional decisions](#optional-decisions) and [verification and measurements](docs/mcp-verification.md).
+
+### Reproduce the checks
+
+Run these from a Discourse checkout with Chatbot installed in a **disposable test site**, no MCP servers, no decision credentials and the decision provider Off. The benchmark is entirely offline. The last command sends only the explicitly configured public probes. First read the [local configuration instructions](docs/mcp-verification.md#opt-in-interoperability-check). No live endpoint is bundled.
+
+```bash
+RAILS_ENV=test LOAD_PLUGINS=1 bin/rails db:migrate
+RAILS_ENV=test LOAD_PLUGINS=1 bin/rails chatbot:mcp:benchmark
+RAILS_ENV=test LOAD_PLUGINS=1 CHATBOT_MCP_LIVE=1 CHATBOT_MCP_CONFIG=/absolute/path/to/local.json bin/rails chatbot:mcp:smoke
+```
+
 ## Project sponsors
 
 Our kind sponsors of this project:
@@ -70,7 +101,7 @@ This is a deliberate compromise: semantic search is optimised for speed and does
 
 # Setup
 
-For a new installation, configure [model providers](#model-providers), [access and quotas](#access-and-quotas), and [trust-level tools](#tools-by-trust-level) first. Stored forum embeddings are optional and are needed for local forum search. Blocked-question matching can use System One forum-scope judgments or example-based embeddings without requiring the stored forum index.
+For a new installation, configure [model providers](#model-providers), [access and quotas](#access-and-quotas), and [trust-level tools](#tools-by-trust-level) first. Stored forum embeddings are optional and are needed for local forum search. Blocked-question matching can use an optional decision service or example-based embeddings without requiring the stored forum index.
 
 ## Prerequisites
 
@@ -234,34 +265,33 @@ Write that prompt as the user's request, not as a replacement system prompt. For
 
 Add `user_information` to the relevant trust-level tool allowlist to let the bot collect outstanding editable User Fields in private conversations. Text, dropdown, and confirmation fields are supported; multi-select fields are not.
 
+## Optional decisions
+
+`chatbot_decision_provider` is independent of MCP, the answering provider and embeddings. It enables only the checks you select. The `system_one` setting names and strategy values preserve existing preferences.
+
+| Provider | Setup and behaviour |
+| --- | --- |
+| Off (`none`) | Default on new sites. No decision payload, request or token usage, even with saved keys. The answering model gets the locally permitted tools. |
+| Jev (`jev`) | Supply the secret `chatbot_system_one_key`. The existing `chatbot_system_one_model` defaults to `jev-latest` and `chatbot_system_one_url` to `https://api.typesafe.ai/v1/systemone`. Use the full [TypeSafe evaluation endpoint](https://docs.typesafe.ai/api). |
+| OpenAI Decisions (`openai_decisions`) | Supply a separate secret `chatbot_openai_decisions_key`. The supported `chatbot_openai_decisions_model` is `gpt-6-luna`. Chatbot sends named choice questions to `https://api.openai.com/v1/decisions` using the [Decisions guide](https://developers.openai.com/api/docs/guides/decisions) and [API reference](https://developers.openai.com/api/reference/resources/decisions/methods/create). |
+
+Enable [tool filtering](#request-aware-tool-selection), [forum scope](#blocked-questions), both or neither. You can switch providers during a conversation. A switch preserves the other provider's settings, the answer model, the forum index and all MCP configuration. An empty key disables requests to that provider. Chatbot never forwards a failed request to the other provider. To stop both services, choose **Off**. To remove a key, select its provider, clear the secret and save your preferred provider again.
+
+The upgrade migration preserves Jev on sites with a configured key, model and URL that were actively using selection or the `system_one` blocking strategy. Sites using neither feature stay Off. The migration respects an existing choice. Credentials alone never opt a new site in.
+
+One evaluation can ask several questions. The application caps the full serialised request including instructions at `chatbot_decision_request_bytes` (default 262,144 bytes) and 400 questions. OpenAI uses one JSON input, with a 32-level depth limit and at most 10,000 values. Bad names, duplicate answers or choices, refusals, malformed probabilities, HTTP errors and timeouts invalidate the whole evaluation. Thresholds apply to **class probabilities**. Reported confidence is separate. Re-evaluate both 0.9 defaults against your own labelled examples when switching services. Fixture results in `script/decisions` exercise policy and mapping only.
+
+A check transmits the relevant forum descriptions, user question and bounded conversation context to the chosen service. This may include private conversation text. Confirm your site's privacy requirements before enabling it. Verbose decision logs contain timing and count metadata. Separate audit entries record the provider, actual model, thresholds, decisions, fallback reason and returned usage where available. Decision tokens are independent of the reply's model usage and query quota.
+
 ## Blocked questions
 
-Enable `chatbot_blocked_questions_enabled` to check requests before calling the full language model, in Topics, Personal Messages, and Chat.
+Enable `chatbot_blocked_questions_enabled` to check questions in topics, personal messages and Chat before starting the answer loop. A refusal skips all tools. Disabling blocking skips both scope checks and example matching.
 
-Select the method with `chatbot_blocked_questions_strategy`:
+* `chatbot_blocked_questions_strategy = system_one` uses the selected and configured decision provider. It evaluates the question against the forum title and descriptions, category context and up to four preceding visible messages in the conversation, limited to 2,000 characters each. Keep category descriptions current, including any allowance for off-topic discussion. A follow-up can refer to an earlier refusal. Older or truncated context may be missed.
+* A choice of `out_of_scope` at or above `chatbot_system_one_out_of_scope_threshold` (default **0.9**, range **0–1**) causes a refusal. An unclear, in-scope or lower-probability result proceeds. The examples similarity threshold has no effect on this check.
+* `examples` always uses the existing example matcher. Set `chatbot_blocked_question_examples` and `chatbot_blocked_questions_similarity_threshold` for embedding-based matching. Off, missing credentials and failed scope requests use this same path. No examples means the request proceeds without an embedding request. An embedding failure also permits the request.
 
-* `system_one` (default) preserves existing behaviour: use System One when configured, with example-based embedding matching as a fallback.
-* `examples` always uses example-based embedding matching, regardless of System One credentials. Choose this to combine example-based blocking with System One tool selection.
-
-The `system_one` option is available only when the System One model, URL and key are populated. Reload the settings page after changing these connection settings to refresh the choices. Clearing credentials retains the saved strategy but makes blocking fall back to examples.
-
-With `system_one` selected and all three settings below populated, System One evaluates whether the question relates to this community:
-
-| Setting | Default |
-| --- | --- |
-| `chatbot_system_one_model` | `jev-latest` |
-| `chatbot_system_one_url` | `https://api.typesafe.ai/v1/systemone` (full evaluation endpoint) |
-| `chatbot_system_one_key` | Empty; stored as a secret |
-
-The endpoint must implement the [TypeSafe System One API](https://docs.typesafe.ai/api). This path sends the forum title and descriptions, category description when available, the question, and up to four preceding conversation messages. It does **not** require or consult `chatbot_blocked_question_examples`. Category descriptions can explicitly permit off-topic discussion. Keep descriptions accurate: they define the scope used by the model.
-
-The model chooses in scope, out of scope, or unclear. Only an out-of-scope decision meeting `chatbot_system_one_out_of_scope_threshold` (default **0.9**, range **0–1**) produces an explicit refusal explaining that the question appears unrelated to the forum and inviting a community-related question. Lower values block more readily; for example, **0.75** blocks an out-of-scope result of **0.77**. Unclear and lower-probability results proceed normally. This is an initial conservative threshold, not an accuracy guarantee; validate it against your forum's questions. The embedding similarity setting does not affect System One. Model decisions, all three probabilities, the applied threshold, the reason for allowing or declining, and token usage appear in the existing optional inner-thoughts audit.
-
-The check includes up to four preceding visible messages from the same topic or Chat thread, labelled by speaker role and limited to 2,000 characters each. Bot diagnostic dumps are excluded before applying that limit. Short follow-ups and pleas to continue are interpreted against this context, including earlier refused questions. This bounded context cannot guarantee detection of references to older or truncated messages.
-
-System One request and response bodies are logged when verbose console logging is enabled or verbose Rails logging is set to `api_calls_only` or `all`. Entries include a correlation ID, response HTTP status and elapsed time; failures include the exception class. Authorization headers are omitted and the configured API key is redacted from parsed JSON before log serialization. Non-JSON response bodies are omitted. These diagnostic bodies include question text and conversation context, including PM content, so enable verbose logging only when needed.
-
-With the `examples` strategy, or if any System One connection setting is blank, the existing embedding matcher compares questions against `chatbot_blocked_question_examples`, using `chatbot_blocked_questions_similarity_threshold`. Matching questions receive a canned decline containing the configured subject label. System One timeouts, HTTP errors, and invalid responses also fall back to this matcher. Keep examples if you want this fallback to block questions; without examples, requests proceed normally. Embedding failures also allow normal processing.
+Reload settings after changing provider credentials to refresh the available strategy choices. Removing a key preserves the saved strategy.
 
 ## Tools by trust level
 
@@ -304,10 +334,7 @@ For Chatbot to work in Chat you must have Chat enabled.
 
 ### Request-aware tool selection
 
-Enable `chatbot_system_one_tool_selection_enabled` to filter the eligible tool set once
-per request, before the answering model runs. It uses the existing System One model, URL,
-and API key, independently of question blocking. There is no logging-only mode: disabled
-means no selection call or selection diagnostic; enabled means active filtering.
+Enable `chatbot_system_one_tool_selection_enabled` and configure an [optional decision provider](#optional-decisions) to narrow the permitted tool set once per turn. Selection is independent of blocking. With selection disabled or no configured provider, Chatbot skips the selector and passes the locally bounded tools directly to the answering model.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
@@ -320,14 +347,9 @@ means no selection call or selection diagnostic; enabled means active filtering.
 For example, additional context could say: “Keep forum search available for questions about
 members' experiences. Keep web search available when the user requests external evidence.”
 The service receives the current query, topic/channel title, category context, recent messages
-with speaker roles, and eligible tool descriptions and parameters. Each preceding message is
-limited to 2,000 characters. Chat history stays within the current thread; deleted messages and
-bot-authored Inner Thoughts dumps are excluded, as are hidden/non-regular forum posts.
-The current query is not truncated. If the selection state exceeds 40,000 characters, or
-administrator guidance exceeds 4,000 characters, all eligible tools remain available.
+with speaker roles, and eligible local tool descriptions and parameters. For remote tools it receives only short, administrator-defined descriptors. The MCP portion defaults to 4,000 characters. Each preceding message is limited to 2,000 characters. Chat history stays within the thread. Deleted messages, bot diagnostic dumps and hidden or non-regular forum posts are excluded.
 
-Relevant, unclear, and below-threshold decisions retain the tool. Missing configuration, provider
-errors, and invalid responses also retain the eligible set. An eligible forced local search
+Chatbot preserves the current question and limits state to 40,000 characters. It can shorten optional descriptors and drop the lowest-ranked optional remote candidates to fit both state and request budgets. Oversized state, excessive guidance, provider errors and invalid answers fall back to the locally bounded set. Selection cannot add a tool, change its permissions or remove a required lookup. Relevant, unclear and below-threshold decisions retain the tool. An eligible forced local search
 remains available. If local search is unavailable, such as when embeddings are disabled or the
 trust-level tool list excludes it, the forced-local-search setting is ignored for that request.
 If the administrator requires any tool call and selection would remove every tool,
@@ -337,7 +359,7 @@ checks run first; selection never enables an otherwise unavailable tool.
 The selected set stays fixed for the response's tool loop and applies to both Chat Completions
 and Responses API requests. It controls execution lookup and tool-dependent prompts. In the
 default `remove_definitions` mode, unselected tool definitions are omitted from the request.
-In `restrict_calls` mode, official OpenAI Responses requests retain the full eligible definitions
+In `restrict_calls` mode, official OpenAI Responses requests retain the bounded eligible definitions
 and their ordering, and use `tool_choice: { type: "allowed_tools", ... }` to restrict callable
 tools. An empty selection uses `tool_choice: "none"`. Forced tools and the final iteration's
 tool-call limit still apply. Chat Completions, custom endpoints, Azure and other providers use
@@ -368,7 +390,7 @@ In `restrict_calls` mode, the entry instead says tools were disabled while their
 were retained for caching, and lists `disabled_tools` separately from `removed_tools`.
 Entries report the requested and effective mode, including a mode fallback reason for unsupported
 configurations. They also explain keeping all tools or selection failures. These diagnostics
-are not fed back to the answering model. System One usage is reported separately, like
+are not fed back to the answering model. Decision usage is reported separately, like
 scope-evaluation usage.
 
 Filtering adds an evaluation call and can change prompt-cache reuse; reduced tool count does not
@@ -381,7 +403,7 @@ Chatbot bundles function-plot 1.26.0 for interactive 2D graphs rendered in the
 reader's browser. The library loads only when a graph is present, with no external
 rendering API or notional tool quota charge. `chatbot_function_plot_enabled`
 defaults to `true`; `plot_function` is included in all `chatbot_tools_*_trust`
-defaults. Add it to any customised tool lists to make it available. System One
+defaults. Add it to any customised tool lists to make it available. Optional tool
 selection evaluates it like the other eligible tools.
 
 A single `plot_function` tool accepts an optional `plot_type` (default `function`),
