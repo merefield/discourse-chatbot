@@ -8,6 +8,7 @@ namespace :chatbot do
     task benchmark: :environment do
       abort "Use a disposable test site" unless Rails.env.test?
       require_relative "../../script/mcp/offline_benchmark"
+      require Rails.root.join("spec/support/final_destination_helper")
       WebMock.enable!
       WebMock.disable_net_connect!
       DiscourseChatbot::Mcp::OfflineBenchmark.new.run.write
