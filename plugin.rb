@@ -13,6 +13,11 @@ gem "multipart-post", "2.4.1", { require: false } unless Gem.loaded_specs.key?("
 unless Gem.loaded_specs.key?("faraday-multipart")
   gem "faraday-multipart", "1.2.0", { require: false }
 end
+# Older hosts pin json_schemer 2.3. The SDK requires 2.4 and cannot replace a host gem.
+if Gem.loaded_specs["json_schemer"] &&
+     Gem.loaded_specs["json_schemer"].version >= Gem::Version.new("2.4")
+  gem "mcp", "1.15.0", { require: false }
+end
 gem "ruby-openai", "8.1.0", { require: false }
 # google search
 gem "google_search_results", "2.2.0"
@@ -196,6 +201,7 @@ register_svg_icon "robot"
 DiscoursePluginRegistry.serialized_current_user_fields << "chatbot_user_prefs_disable_quickchat_pm_composer_popup_mobile"
 
 after_initialize do
+  Rails.application.config.filter_parameters |= %i[fixed_arguments sample_input]
   reloadable_patch { ::PostRevisor.prepend ::DiscourseChatbot::PostRevisorExtension }
 
   # Allow user to disable quickchat Composer popup on mobile PMs

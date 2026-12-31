@@ -2,6 +2,137 @@ plugins:
   chatbot_enabled:
     default: true
     client: true
+  chatbot_mcp_enabled:
+    default: false
+    client: false
+  chatbot_mcp_pages:
+    default: 50
+    client: false
+    min: 1
+    max: 100
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_catalogue_tools:
+    default: 1000
+    client: false
+    min: 1
+    max: 2000
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_catalogue_bytes:
+    default: 5242880
+    client: false
+    min: 1024
+    max: 10485760
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_response_bytes:
+    default: 2097152
+    client: false
+    min: 1024
+    max: 5242880
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_max_age_hours:
+    default: 24
+    client: false
+    min: 1
+    max: 168
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_candidate_limit:
+    default: 8
+    client: false
+    min: 1
+    max: 64
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_selector_characters:
+    default: 4000
+    client: false
+    min: 128
+    max: 10000
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_definition_tokens:
+    default: 2000
+    client: false
+    min: 64
+    max: 16000
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_calls:
+    default: 3
+    client: false
+    min: 1
+    max: 16
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_seconds:
+    default: 30
+    client: false
+    min: 1
+    max: 90
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_result_count:
+    default: 4
+    client: false
+    min: 1
+    max: 20
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_result_tokens:
+    default: 1500
+    client: false
+    min: 64
+    max: 8000
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_evidence_tokens:
+    default: 3000
+    client: false
+    min: 64
+    max: 16000
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_context_window:
+    default: 32768
+    client: false
+    min: 1024
+    max: 1000000
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_reserve_tokens:
+    default: 4096
+    client: false
+    min: 128
+    max: 200000
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
+  chatbot_mcp_request_bytes:
+    default: 524288
+    client: false
+    min: 1024
+    max: 4194304
+    depends_on:
+      - chatbot_mcp_enabled
+    depends_behavior: hidden
   chatbot_function_plot_enabled:
     default: true
     client: true
