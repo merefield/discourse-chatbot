@@ -51,3 +51,25 @@ module DiscourseChatbot
     end
   end
 end
+
+# == Schema Information
+#
+# Table name: chatbot_mcp_tools
+#
+#  id            :bigint           not null, primary key
+#  annotations   :jsonb            not null
+#  available     :boolean          default(TRUE), not null
+#  description   :text             default(""), not null
+#  fingerprint   :string           not null
+#  input_schema  :jsonb            not null
+#  last_seen_at  :datetime         not null
+#  output_schema :jsonb
+#  remote_name   :string           not null
+#  created_at    :datetime         not null
+#  updated_at    :datetime         not null
+#  server_id     :bigint           not null
+#
+# Indexes
+#
+#  index_chatbot_mcp_tools_on_server_id_and_remote_name  (server_id,remote_name) UNIQUE
+#

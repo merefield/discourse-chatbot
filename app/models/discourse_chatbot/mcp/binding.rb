@@ -106,3 +106,38 @@ module DiscourseChatbot
     end
   end
 end
+
+# == Schema Information
+#
+# Table name: chatbot_mcp_bindings
+#
+#  id                   :bigint           not null, primary key
+#  allow_dm             :boolean          default(FALSE), not null
+#  allow_pm             :boolean          default(FALSE), not null
+#  allow_prefetch       :boolean          default(FALSE), not null
+#  approved_fingerprint :string
+#  bands                :jsonb            not null
+#  category_ids         :jsonb            not null
+#  channel_ids          :jsonb            not null
+#  enabled              :boolean          default(FALSE), not null
+#  exposed_inputs       :jsonb            not null
+#  fixed_arguments      :jsonb            not null
+#  group_ids            :jsonb            not null
+#  keywords             :string           default(""), not null
+#  local_name           :string           not null
+#  max_calls            :integer          default(3), not null
+#  max_result_tokens    :integer          default(1500), not null
+#  max_results          :integer          default(4), not null
+#  priority             :integer          default(0), not null
+#  public_data          :boolean          default(FALSE), not null
+#  purpose              :string(512)      not null
+#  result_mapping       :jsonb            not null
+#  created_at           :datetime         not null
+#  updated_at           :datetime         not null
+#  tool_id              :bigint           not null
+#
+# Indexes
+#
+#  idx_chatbot_mcp_binding_name           (lower((local_name)::text)) UNIQUE
+#  index_chatbot_mcp_bindings_on_tool_id  (tool_id)
+#

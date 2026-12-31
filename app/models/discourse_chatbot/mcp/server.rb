@@ -148,3 +148,36 @@ module DiscourseChatbot
     end
   end
 end
+
+# == Schema Information
+#
+# Table name: chatbot_mcp_servers
+#
+#  id                 :bigint           not null, primary key
+#  auth_mode          :string           default("none"), not null
+#  enabled            :boolean          default(FALSE), not null
+#  endpoint           :string(2048)     not null
+#  generation         :integer          default(1), not null
+#  header_name        :string           default("Authorization"), not null
+#  last_bytes         :integer
+#  last_duration_ms   :integer
+#  last_error         :string
+#  name               :string           not null
+#  next_refresh_at    :datetime
+#  protocol_version   :string
+#  refresh_started_at :datetime
+#  refresh_token      :string
+#  retry_at           :datetime
+#  revision           :integer          default(0), not null
+#  scheme             :string           default("Bearer"), not null
+#  secret_ciphertext  :text
+#  synced_at          :datetime
+#  timeout_seconds    :integer          default(15), not null
+#  created_at         :datetime         not null
+#  updated_at         :datetime         not null
+#
+# Indexes
+#
+#  idx_chatbot_mcp_server_name                   (lower((name)::text)) UNIQUE
+#  index_chatbot_mcp_servers_on_next_refresh_at  (next_refresh_at) WHERE enabled
+#

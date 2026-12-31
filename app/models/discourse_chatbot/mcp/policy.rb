@@ -57,3 +57,21 @@ module DiscourseChatbot
     end
   end
 end
+
+# == Schema Information
+#
+# Table name: chatbot_mcp_policies
+#
+#  id          :bigint           not null, primary key
+#  local_name  :string
+#  mode        :string           not null
+#  created_at  :datetime         not null
+#  updated_at  :datetime         not null
+#  binding_id  :bigint
+#  category_id :integer          default(0), not null
+#
+# Indexes
+#
+#  index_chatbot_mcp_policies_on_binding_id   (binding_id)
+#  index_chatbot_mcp_policies_on_category_id  (category_id) UNIQUE
+#
