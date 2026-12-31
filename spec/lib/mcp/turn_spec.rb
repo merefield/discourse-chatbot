@@ -452,6 +452,20 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
     expect(DiscourseChatbot::Mcp::Event.last.details["cache_hits"]).to eq(1)
   end
 
+  it "requests a correction for unsupported and unretained links after retrieval" do
+    SiteSetting.chatbot_url_integrity_check = false
+    serve_help
+    [
+      "See ftp://other.example.org/manual",
+      "See HTTPS://other.example.org/manual",
+      "[Manual](//other.example.org/manual)",
+      "[Manual](file:///manual)",
+    ].each do |link|
+      model({ "mcp_help" => { query: "setup" } }, link, reply_text)
+      expect(answer[:reply]).to eq(reply_text)
+    end
+  end
+
   it "keeps a bespoke extension callable and prevents a colliding remote binding" do
     extension =
       Class.new(DiscourseChatbot::Tool) do

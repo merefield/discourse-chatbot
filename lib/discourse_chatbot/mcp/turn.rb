@@ -81,8 +81,10 @@ module DiscourseChatbot
         @used[binding.id] = binding
         if required
           @fulfilled = true
-          @evidence = Evidence.new(@audience.query, result.rows)
-          @failure = "empty" if strict? && @evidence.relevant.empty?
+          if strict?
+            @evidence = Evidence.new(@audience.query, result.rows)
+            @failure = "empty" unless @evidence.relevant?
+          end
         end
         answer(result.content, result.sources)
       rescue BoundedHttp::Error => error

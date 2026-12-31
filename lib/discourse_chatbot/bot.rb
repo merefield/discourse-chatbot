@@ -1142,7 +1142,7 @@ module ::DiscourseChatbot
       return if !content.start_with?("!") || !content.end_with?(")")
       return if !content.match?(%r{(upload://)?([a-zA-Z0-9]+)(\..*)?})
 
-      content if response_urls_valid?(content)
+      content if response_urls_valid?(content, direct_image: true)
     end
 
     def handle_tool_calls(res, opts)
@@ -1360,7 +1360,8 @@ module ::DiscourseChatbot
     end
 
     def extract_http_urls(content)
-      content.to_s.scan(%r{\bhttps?://[^\s<]+}).map { |url| url.sub(/[\]\[)},.;:!?"']+\z/, "") }
+      pattern = remote_lookup_attempted? ? %r{\bhttps?://[^\s<]+}i : %r{\bhttps?://[^\s<]+}
+      content.to_s.scan(pattern).map { |url| url.sub(/[\]\[)},.;:!?"']+\z/, "") }
     end
 
     def extract_relative_forum_paths(content)
@@ -1398,9 +1399,16 @@ module ::DiscourseChatbot
       false
     end
 
-    def response_urls_valid?(content)
+    def response_urls_valid?(content, direct_image: false)
       return true unless @trusted_url_provenance_collected
-      return true unless SiteSetting.chatbot_url_integrity_check || @mcp&.execution&.calls&.any?
+      return true unless SiteSetting.chatbot_url_integrity_check || remote_lookup_attempted?
+      if remote_lookup_attempted? && !direct_image
+        # These destinations would otherwise escape both HTTP and forum provenance checks.
+        return false if content.to_s.match?(%r{\b(?!https?://)[a-z][a-z0-9.+-]*://}i)
+        if content.to_s.match?(%r{(?:\]\(\s*|<)(?!https?://)(?://|[a-z][a-z0-9.+-]*:)}i)
+          return false
+        end
+      end
 
       legal_post_urls?(content, @posts_ids_found, @topic_ids_found) &&
         legal_non_post_urls?(content, @non_post_urls_found)

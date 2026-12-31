@@ -40,4 +40,15 @@ RSpec.describe DiscourseChatbot::Mcp::Evidence do
     truncated = described_class.new("Which driver?", rows)
     expect(truncated.supports?("Install the new driver… #{source}", [source])).to be(false)
   end
+
+  it "checks the relevance of each claim even when both sentences occur on the same page" do
+    expect(evidence.supports?("#{sentence} Use the default settings. #{source}", [source])).to be(
+      false,
+    )
+    rows = [{ text: "The bus driver finishes work at noon.", url: source }]
+    unrelated = described_class.new("Should I install the optional driver?", rows)
+    expect(unrelated).not_to be_relevant
+    lookup = described_class.new("Driver?", rows)
+    expect(lookup.supports?("#{rows.first[:text]} #{source}", [source])).to be(true)
+  end
 end

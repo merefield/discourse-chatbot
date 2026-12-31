@@ -14,6 +14,8 @@ module DiscourseChatbot
         at
         be
         by
+        can
+        could
         do
         does
         for
@@ -23,10 +25,14 @@ module DiscourseChatbot
         in
         is
         it
+        long
+        many
+        much
         my
         of
         on
         or
+        should
         the
         to
         what
@@ -34,7 +40,9 @@ module DiscourseChatbot
         where
         which
         why
+        will
         with
+        would
         you
         your
       ].freeze
@@ -45,28 +53,30 @@ module DiscourseChatbot
 
       def initialize(query, rows)
         @terms = self.class.words(query)
-        @rows = rows
+        @passages = {}
+        return if @terms.empty?
+
+        rows.each do |row|
+          next if row[:url].blank?
+          phrases = sentences(row[:text])
+          phrases.pop if row[:truncated] && phrases.last&.end_with?("…")
+          phrases.select! do |phrase|
+            (@terms & self.class.words(phrase)).size >= [2, @terms.size].min
+          end
+          (@passages[row[:url]] ||= []).concat(phrases) if phrases.any?
+        end
       end
 
-      def relevant
-        @relevant ||=
-          @rows.select { |row| row[:url].present? && (@terms & self.class.words(row[:text])).any? }
+      def relevant?
+        @passages.any?
       end
 
       def supports?(answer, urls)
-        cited = relevant.select { |row| urls.include?(row[:url]) }
-        return false if cited.empty? || (urls - cited.pluck(:url)).any?
-        claims = urls.uniq.reduce(answer) { |text, url| text.gsub(url, "") }
-        return false if (@terms & self.class.words(claims)).empty?
-
+        return false if urls.empty? || (urls - @passages.keys).any?
         # A substring can reverse the meaning of a sentence by dropping a qualification.
-        passages =
-          cited.flat_map do |row|
-            phrases = sentences(row[:text])
-            phrases.pop if row[:truncated] && phrases.last&.end_with?("…")
-            phrases
-          end
-        (sentences(claims) - passages).empty?
+        claims = sentences(urls.uniq.reduce(answer) { |text, url| text.gsub(url, "") })
+        cited = @passages.values_at(*urls.uniq)
+        cited.all? { |passages| (claims & passages).any? } && (claims - cited.flatten).empty?
       end
 
       private
