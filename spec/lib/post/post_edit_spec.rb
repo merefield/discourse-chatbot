@@ -95,16 +95,19 @@ describe ::Post, "#revise" do
   end
 
   it "only replies to edited whispers when enabled" do
-    user.update!(admin: true)
-    post.update!(post_type: Post.types[:whisper])
+    admin = Fabricate(:admin)
+    whisper = Fabricate(:whisper, topic: post.topic, user: admin)
     SiteSetting.chatbot_can_trigger_from_whisper = false
 
-    expect(post.revise(user, raw: "Hello @help_bot, can you help?")).to eq(true)
+    expect(whisper.revise(admin, raw: "Hello @help_bot, can you help?")).to eq(true)
     expect(Jobs::ChatbotReply.jobs).to be_empty
 
-    expect(post.reload.revise(user, raw: "Hello everyone, can you help?")).to eq(true)
+    expect(whisper.reload.revise(admin, raw: "Hello everyone, can you help?")).to eq(true)
     SiteSetting.chatbot_can_trigger_from_whisper = true
-    expect(post.reload.revise(user, raw: "Hello @help_bot, can you help?")).to eq(true)
+    expect(whisper.reload.revise(admin, raw: "Hello @help_bot, can you help?")).to eq(true)
     expect(Jobs::ChatbotReply.jobs.size).to eq(1)
+    expect(Jobs::ChatbotReply.jobs.last["args"].first).to include(
+      "reply_to_message_or_post_id" => whisper.id,
+    )
   end
 end
