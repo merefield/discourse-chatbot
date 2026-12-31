@@ -4,6 +4,15 @@ namespace :chatbot do
   namespace :mcp do
     next if Rake::Task.task_defined?("chatbot:mcp:smoke")
 
+    desc "Measure the MCP tool loop with deterministic offline fixtures and no network"
+    task benchmark: :environment do
+      abort "Use a disposable test site" unless Rails.env.test?
+      require_relative "../../script/mcp/offline_benchmark"
+      WebMock.enable!
+      WebMock.disable_net_connect!
+      DiscourseChatbot::Mcp::OfflineBenchmark.new.run.write
+    end
+
     desc "Exercise configured public read-only MCP tools in an isolated test site"
     task smoke: :environment do
       unless Rails.env.test? && ENV["CHATBOT_MCP_LIVE"] == "1"

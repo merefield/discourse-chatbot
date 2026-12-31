@@ -66,9 +66,14 @@ module DiscourseChatbot
         }
       end
 
-      def ask(query, client)
-        @post.update_columns(raw: query)
+      def question=(query)
+        @post.update_columns(raw: query) unless @post.raw == query
+      end
+
+      def ask(query, client, account: false)
+        self.question = query
         @bot = Bot.new(opts, true, answer_client: client)
+        return bot.ask(opts) if account
         bot.get_response(Post::PostPromptUtils.create_prompt(opts), opts)
       end
 
