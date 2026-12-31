@@ -43,10 +43,8 @@ describe DiscourseChatbot do
     end
 
     topic_page.visit_topic(pm_topic)
+    topic_page.click_reply_button
 
-    expect(topic_page).to have_css(
-      ".topic-above-footer-buttons-outlet.presence .presence-avatars [data-user-card='#{bot_user.username}']",
-      wait: 5,
-    )
+    expect(PageObjects::Components::ChatbotPresence.new).to have_replying_user(bot_user)
   end
 end
