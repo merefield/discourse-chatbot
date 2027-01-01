@@ -72,17 +72,27 @@ module DiscourseChatbot
       end
 
       def supports?(answer, urls)
-        return false if urls.empty? || (urls - @passages.keys).any?
-        # A substring can reverse the meaning of a sentence by dropping a qualification.
-        claims = sentences(urls.uniq.reduce(answer) { |text, url| text.gsub(url, "") })
-        cited = @passages.values_at(*urls.uniq)
-        cited.all? { |passages| (claims & passages).any? } && (claims - cited.flatten).empty?
+        return false if urls.empty?
+
+        remaining = answer.squish
+        urls.each do |url|
+          passages = @passages[url]
+          return false unless passages
+
+          quote, citation, remaining = remaining.partition(" #{url}")
+          return false if citation.empty? || remaining.match?(/\A\S/)
+
+          claims = sentences(quote)
+          return false if claims.empty? || (claims - passages).any?
+        end
+        remaining.empty?
       end
 
       private
 
       def sentences(text)
-        text.split(/(?<=[.!?。！？])\s+|\n+/).map(&:squish).reject(&:blank?)
+        # A line wrap can separate a qualification from the rest of its sentence.
+        text.squish.split(/(?<=[.!?。！？]) /)
       end
     end
   end

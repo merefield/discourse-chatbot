@@ -232,6 +232,31 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
     end
   end
 
+  it "keeps a strict citation ending in balanced parentheses without repairing the answer" do
+    require_help
+    url = "#{source}_(advanced)"
+    serve_help([{ excerpt: passage, href: url }])
+    cited = "#{passage} #{url}"
+    model({ "mcp_help" => { query: "install" } }, cited)
+
+    expect(answer[:reply]).to eq(cited)
+    expect(requests.size).to eq(2)
+  end
+
+  it "declines a strict answer when both retained sources are cited against the wrong claims" do
+    require_help
+    other = "https://docs.example.org/offline"
+    alternative = "Install the product offline with the archive."
+    serve_help([{ excerpt: passage, href: source }, { excerpt: alternative, href: other }])
+    tool = { "mcp_help" => { query: "install" } }
+    model(tool, "#{passage} #{other}\n#{alternative} #{source}")
+    expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.empty"))
+
+    quoted = "#{passage} #{source}\n#{alternative} #{other}"
+    model(tool, quoted)
+    expect(answer[:reply]).to eq(quoted)
+  end
+
   it "separates missing evidence, irrelevant claims, ignored instructions and an outage" do
     require_help
     tool = { "mcp_help" => { query: "setup" } }

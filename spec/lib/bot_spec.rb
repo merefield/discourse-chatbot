@@ -579,6 +579,16 @@ describe ::DiscourseChatbot::Bot do
     ).to eq(true)
   end
 
+  it "keeps balanced parentheses in trusted URLs while stripping Markdown delimiters" do
+    url = "https://example.com/Guide_(advanced_(v2))"
+    response = "See #{url}, [guide](#{url}). Also (#{url}) and <#{url}>."
+    bot = described_class.new({})
+
+    expect(bot.extract_http_urls(response)).to eq([url] * 4)
+    expect(bot.legal_non_post_urls?(response, [url])).to be(true)
+    expect(bot.legal_non_post_urls?(response, [url.delete_suffix(")")])).to be(false)
+  end
+
   it "requires query strings to match trusted non-post URLs" do
     response = "See https://example.com/docs?section=other"
 

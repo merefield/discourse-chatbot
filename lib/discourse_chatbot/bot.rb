@@ -1360,18 +1360,17 @@ module ::DiscourseChatbot
     end
 
     def extract_http_urls(content)
-      pattern = remote_lookup_attempted? ? %r{\bhttps?://[^\s<]+}i : %r{\bhttps?://[^\s<]+}
-      content.to_s.scan(pattern).map { |url| url.sub(/[\]\[)},.;:!?"']+\z/, "") }
+      pattern = remote_lookup_attempted? ? %r{\bhttps?://[^\s<>]+}i : %r{\bhttps?://[^\s<>]+}
+      content.to_s.scan(pattern).map { |url| strip_url_delimiters(url) }
     end
 
     def extract_relative_forum_paths(content)
       content
         .to_s
-        .scan(%r{(?<![[:alnum:]])(/t/[^\s<]+)})
+        .scan(%r{(?<![[:alnum:]])(/t/[^\s<>]+)})
         .flatten
-        .map { |path| path.sub(/[\]\[)},.;:!?"']+\z/, "") }
         .filter_map do |path|
-          URI.parse(path).path
+          URI.parse(strip_url_delimiters(path)).path
         rescue URI::Error
           nil
         end
@@ -1415,6 +1414,19 @@ module ::DiscourseChatbot
     end
 
     private
+
+    def strip_url_delimiters(url)
+      # Markdown can wrap a link whose path itself ends in balanced parentheses.
+      excess = url.count(")") - url.count("(")
+      while url.end_with?(")", "]", "[", "}", ",", ".", ";", ":", "!", "?", '"', "'")
+        if url.end_with?(")")
+          break unless excess.positive?
+          excess -= 1
+        end
+        url.chop!
+      end
+      url
+    end
 
     def record_usage_stat(name, value)
       return if value.nil?

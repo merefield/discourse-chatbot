@@ -20,6 +20,44 @@ RSpec.describe DiscourseChatbot::Mcp::Evidence do
     expect(evidence.supports?("#{sentence} #{source}", [source])).to be(true)
   end
 
+  it "checks quotations against the source that follows them, including repeated citations" do
+    other_source = "#{source}/defaults"
+    other_sentence = "The optional driver is disabled by default."
+    lookup =
+      described_class.new(
+        "Should I install the optional driver?",
+        [{ text: sentence, url: source }, { text: other_sentence, url: other_source }],
+      )
+    quoted = "#{sentence} #{source}\n#{other_sentence} #{other_source}"
+    swapped = "#{sentence} #{other_source}\n#{other_sentence} #{source}"
+
+    expect(lookup.supports?(swapped, [other_source, source])).to be(false)
+    expect(lookup.supports?(quoted, [source, other_source])).to be(true)
+    expect(lookup.supports?("#{quoted}\n#{sentence}", [source, other_source])).to be(false)
+    expect(
+      lookup.supports?("#{quoted}\n#{sentence} #{source}", [source, other_source, source]),
+    ).to be(true)
+    expect(
+      lookup.supports?(
+        "#{sentence} #{other_sentence} #{source} #{other_source}",
+        [source, other_source],
+      ),
+    ).to be(false)
+  end
+
+  it "preserves qualifications across wrapped lines and splits after sentence punctuation" do
+    wrapped = "Do not\r\nInstall the optional driver."
+    lookup =
+      described_class.new(
+        "Install the optional driver?",
+        [{ text: "Driver setup.\n#{wrapped}", url: source }],
+      )
+
+    expect(lookup.supports?("Install the optional driver. #{source}", [source])).to be(false)
+    expect(lookup.supports?("Do not Install the optional driver. #{source}", [source])).to be(true)
+    expect(lookup.supports?("#{wrapped} #{source}", [source])).to be(true)
+  end
+
   it "declines unsupported claims even when the URL or words look relevant" do
     {
       missing: [sentence, []],
