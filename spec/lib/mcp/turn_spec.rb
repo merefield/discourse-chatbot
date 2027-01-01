@@ -306,6 +306,29 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
     expect(DiscourseChatbot::Mcp::Event.last.details["failure"]).to eq("unavailable")
   end
 
+  it "declines a local answer when a strict lookup replaces the fulfilled requirement" do
+    policy =
+      DiscourseChatbot::Mcp::Policy.create!(
+        category_id: area.id,
+        local_name: "calculate",
+        mode: "required",
+      )
+    model({ "calculate" => { input: "1+1" } }, "Two.") do |index|
+      policy.update!(local_name: nil, binding: help, mode: "strict") if index == 2
+    end
+
+    expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.unavailable"))
+    expect(requests.first.dig("tool_choice", "function", "name")).to eq("calculate")
+    expect(requests.size).to eq(2)
+    expect(DiscourseChatbot::Mcp::Event.last.details["failure"]).to eq("unavailable")
+  end
+
+  it "rejects a direct answer if the question changes during generation" do
+    model("Answer to the old question.") { post.update!(raw: "How do I remove the product?") }
+
+    expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.unavailable"))
+  end
+
   it "keeps Responses reasoning references and valid call pairs without unrelated file or image output" do
     SiteSetting.chatbot_open_ai_model_low_trust = "gpt-6-sol"
     provider_items.concat(
@@ -425,6 +448,25 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
     expect(requests.first.fetch("messages").last["role"]).to eq("tool")
   end
 
+  it "declines direct prefetch before sending indented Markdown quotes to a server" do
+    SiteSetting.chatbot_chain_of_thought_max_iterations = 1
+    require_help
+    help.update!(allow_prefetch: true)
+    serve_help
+    model(reply_text)
+    ["  ", "\t"].each do |indent|
+      post.update!(raw: "How do I install the product?\n#{indent}> Earlier conversation")
+      expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.unavailable"))
+    end
+
+    expect(requests).to be_empty
+    expect(
+      a_request(:post, first.endpoint).with do |request|
+        JSON.parse(request.body)["method"] == "tools/call"
+      end,
+    ).not_to have_been_made
+  end
+
   it "refuses oversized base requests before an answering or tool call" do
     SiteSetting.chatbot_mcp_request_bytes = 1024
     expect { answer }.to raise_error(DiscourseChatbot::Bot::TokenBudgetError)
@@ -506,10 +548,10 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
   end
 
   it "refuses calls after the destination moves or the server is deleted" do
-    model({ "mcp_help" => { query: "how" } }, "Unavailable.") do |count|
+    model({ "mcp_help" => { query: "how" } }, "Answer for the old category.") do |count|
       topic.update!(category: Fabricate(:category)) if count == 1
     end
-    expect(answer[:reply]).to eq("Unavailable.")
+    expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.unavailable"))
     expect(requests.last.to_json).to include("revoked")
     topic.update!(category: area)
     model({ "mcp_help" => { query: "how" } }, "Unavailable.") do |count|

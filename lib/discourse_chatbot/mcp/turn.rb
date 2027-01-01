@@ -22,6 +22,7 @@ module DiscourseChatbot
         @opts = opts
         @audience = audience
         @candidates = candidates
+        @policy_stamp = candidates.policy&.attributes
         @execution = Execution.new
         @sources = {}
         @omitted = Set.new
@@ -64,7 +65,7 @@ module DiscourseChatbot
         key = binding.exposed_inputs.first
         return unless binding.definition.dig("parameters", "properties", key, "type") == "string"
         query = @audience.query.strip
-        return if query.blank? || query.bytesize > 2048 || query.match?(/\[quote|^>/i)
+        return if query.blank? || query.bytesize > 2048 || query.match?(/\[quote|^[[:blank:]]*>/i)
         {
           "id" => "call_#{SecureRandom.hex(10)}",
           "type" => "function",
@@ -128,7 +129,7 @@ module DiscourseChatbot
       end
 
       def current?
-        @used.each_value { |binding| verify!(binding) }
+        verify!(*@used.values)
         true
       rescue BoundedHttp::Error
         @failure = "unavailable"
@@ -235,20 +236,27 @@ module DiscourseChatbot
         { answer: { result: content, explicit_sources: true, non_post_urls_found: urls } }
       end
 
-      def verify!(binding)
+      def verify!(*bindings)
         ActiveRecord::Base.uncached do
-          current = Binding.find_by(id: binding.id)
           audience = Audience.resolve(@opts)
-          unless current && audience && audience.destination == @audience.destination &&
-                   audience.query == @audience.query && candidates.fits?(binding.local_name) &&
-                   current.updated_at == binding.updated_at &&
-                   current.fixed_arguments == binding.fixed_arguments &&
-                   current.server.generation == binding.server.generation &&
-                   current.approved_fingerprint == binding.approved_fingerprint &&
-                   Policy.for(audience.category_id)&.slice(:id, :updated_at) ==
-                     candidates.policy&.slice(:id, :updated_at) &&
-                   !CandidateList.exclusion(current, audience)
+          unless audience && audience.destination == @audience.destination &&
+                   audience.query == @audience.query &&
+                   Policy.for(audience.category_id)&.attributes == @policy_stamp
             raise Error, :revoked
+          end
+
+          return if bindings.empty?
+          records = Binding.preload(tool: :server).where(id: bindings.map(&:id)).index_by(&:id)
+          bindings.each do |binding|
+            current = records[binding.id]
+            unless current && candidates.fits?(binding.local_name) &&
+                     current.updated_at == binding.updated_at &&
+                     current.fixed_arguments == binding.fixed_arguments &&
+                     current.server.generation == binding.server.generation &&
+                     current.approved_fingerprint == binding.approved_fingerprint &&
+                     !CandidateList.exclusion(current, audience)
+              raise Error, :revoked
+            end
           end
         end
       end
