@@ -25,9 +25,8 @@ module DiscourseChatbot
       end
 
       def run
-        id, version, input = Discourse.cache.read("#{@key}:request")
+        id, version, input = claim_request
         return unless id
-        Discourse.cache.delete("#{@key}:request")
         binding = Binding.find_by(id: id)
         execution = Execution.new
         check!(binding, version)
@@ -54,6 +53,14 @@ module DiscourseChatbot
       end
 
       private
+
+      def claim_request
+        key = "#{@key}:request"
+        DistributedMutex.synchronize(key) do
+          request = Discourse.cache.read(key)
+          request if request && Discourse.cache.delete(key) == 1
+        end
+      end
 
       def stamp(binding)
         [binding.updated_at.to_f, binding.approved_fingerprint, binding.server.generation]

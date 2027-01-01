@@ -195,7 +195,8 @@ RSpec.describe "Chatbot MCP administration" do
     it "executes a reviewed sample only in the worker and returns a bounded diagnostic" do
       binding = bind_tool(tool, result_mapping: {})
       sample = "public test sample"
-      serve_catalogue(server.endpoint, tools: []) do |request, _|
+      calls = []
+      serve_catalogue(server.endpoint, tools: [], calls: calls) do |request, _|
         rpc_reply(request, { content: [{ type: "text", text: "long guide " * 600 }] })
       end
       post "#{root}/bindings/#{binding.id}/test.json",
@@ -208,13 +209,36 @@ RSpec.describe "Chatbot MCP administration" do
       expect(response.status).to eq(202)
       id = response.parsed_body["id"]
       expect(Jobs::ChatbotMcpTest.jobs.to_json).not_to include(sample)
-      Jobs::ChatbotMcpTest.new.execute(admin_id: admin.id, test_id: id)
+      2.times { Jobs::ChatbotMcpTest.new.execute(admin_id: admin.id, test_id: id) }
+      expect(calls.pluck("method")).to eq(%w[server/discover tools/call])
       get "#{root}/tests/#{id}.json"
       expect(response.parsed_body).to include("status" => "complete", "truncated" => true)
       expect(response.parsed_body["excerpt"].length).to be <= 1200
       delete "#{root}/bindings/#{binding.id}.json"
       expect(response.status).to eq(204)
       expect(tool.bindings.reload).to be_empty
+    end
+
+    it "skips a duplicate delivery if the request was already claimed after the cache read" do
+      binding = bind_tool(tool, result_mapping: {})
+      post "#{root}/bindings/#{binding.id}/test.json",
+           params: {
+             sample_input: {
+               query: "public test sample",
+             },
+           },
+           as: :json
+      id = response.parsed_body.fetch("id")
+      calls = []
+      serve_catalogue(server.endpoint, tools: [], calls: calls) do |request, _|
+        rpc_reply(request, { content: [{ type: "text", text: "guide" }] })
+      end
+      Discourse.cache.stubs(:delete).with(regexp_matches(/:request\z/)).returns(0)
+
+      Jobs::ChatbotMcpTest.new.execute(admin_id: admin.id, test_id: id)
+      expect(calls).to be_empty
+      get "#{root}/tests/#{id}.json"
+      expect(response.parsed_body["status"]).to eq("pending")
     end
   end
 
