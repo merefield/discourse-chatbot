@@ -55,7 +55,6 @@ module DiscourseChatbot
       end
 
       def initialize(original, exposed, fixed, output: false)
-        @output = output
         @original = original
         @nodes = 0
         @full = expand(original)
@@ -68,11 +67,16 @@ module DiscourseChatbot
         end
         @fixed = fixed
         fixed.each do |key, value|
-          raise Error, :invalid_fixed unless valid?(properties.fetch(key), value)
+          field = properties.fetch(key)
+          raise Error, :invalid_fixed unless valid?(field, value)
+          projected = project_input(field)
+          raise Error, :invalid_fixed if projected != field && !valid?(projected, value)
         end
+        inputs = properties.slice(*exposed)
+        inputs.transform_values! { |field| project_input(field) } unless output
         @projection = {
           "type" => "object",
-          "properties" => properties.slice(*exposed),
+          "properties" => inputs,
           "required" => required & exposed,
           "additionalProperties" => false,
         }
@@ -140,14 +144,6 @@ module DiscourseChatbot
         if object
           output.merge!(object_constraints(node, depth, shared: branch || alternatives.any?))
         end
-        unless @output || branch || output.key?("additionalProperties")
-          if alternatives.any? && object_fields?(output)
-            # Closing branches independently can turn an ambiguous oneOf into a single match.
-            output["unevaluatedProperties"] = false
-          elsif object
-            output["additionalProperties"] = false
-          end
-        end
         if types.include?("array") || node.key?("items")
           output["items"] = expand(node.fetch("items"), depth + 1)
         end
@@ -169,6 +165,30 @@ module DiscourseChatbot
         }
         constraints["additionalProperties"] = false unless additional
         constraints
+      end
+
+      # Closing a child object can change which oneOf branches match. Keep the expanded
+      # server schema intact for the independent check after fixed arguments are merged.
+      def project_input(schema, branch: false)
+        input = schema.dup
+        if schema.key?("properties")
+          input["properties"] = schema["properties"].transform_values do |field|
+            project_input(field)
+          end
+        end
+        input["items"] = project_input(schema["items"]) if schema.key?("items")
+        alternatives = ALTERNATIVES & schema.keys
+        alternatives.each do |key|
+          input[key] = schema[key].map { |child| project_input(child, branch: true) }
+        end
+        unless branch || schema.key?("additionalProperties")
+          if alternatives.any? && object_fields?(schema)
+            input["unevaluatedProperties"] = false
+          elsif schema.key?("properties")
+            input["additionalProperties"] = false
+          end
+        end
+        input
       end
 
       def object_fields?(schema)

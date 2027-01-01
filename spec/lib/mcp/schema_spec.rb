@@ -205,6 +205,36 @@ RSpec.describe DiscourseChatbot::Mcp::Schema do
     }.to raise_error(DiscourseChatbot::Mcp::Error, "invalid_arguments")
   end
 
+  it "checks the original oneOf even when closing a child object changes which branches match" do
+    branches =
+      [%w[title], %w[title author]].map do |fields|
+        record = {
+          "type" => "object",
+          "properties" => fields.to_h { |name| [name, { "type" => "string" }] },
+          "required" => fields,
+        }
+        { "type" => "object", "properties" => { "record" => record }, "required" => ["record"] }
+      end
+    filter = { "type" => "object", "oneOf" => branches }
+    original = { "type" => "object", "properties" => { "filter" => filter } }
+    schema = described_class.new(original, ["filter"], {})
+    allowed = { "filter" => { "record" => { "title" => "Guide" } } }
+    ambiguous = { "filter" => { "record" => { "title" => "Guide", "author" => "Pat" } } }
+
+    expect(schema.arguments(allowed)).to eq(allowed)
+    expect { schema.arguments(ambiguous) }.to raise_error(
+      DiscourseChatbot::Mcp::Error,
+      "invalid_arguments",
+    )
+    undeclared = { "filter" => { "record" => { "title" => "Guide", "other" => true } } }
+    [ambiguous, undeclared].each do |fixed|
+      expect { described_class.new(original, [], fixed) }.to raise_error(
+        DiscourseChatbot::Mcp::Error,
+        "invalid_fixed",
+      )
+    end
+  end
+
   it "rejects over-nested arguments and does not use a remote reference resolver" do
     schema = described_class.new(definition["inputSchema"], ["query"], {})
     input = 17.times.reduce("query") { |item| [item] }
