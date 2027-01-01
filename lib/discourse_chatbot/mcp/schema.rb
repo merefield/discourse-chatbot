@@ -6,6 +6,8 @@ module DiscourseChatbot
   module Mcp
     class Schema
       TYPES = %w[string number integer boolean array object null].freeze
+      ALTERNATIVES = %w[oneOf anyOf].freeze
+      OBJECT_KEYS = %w[properties required additionalProperties].freeze
       CONSTRAINTS = %w[
         type
         enum
@@ -103,7 +105,7 @@ module DiscourseChatbot
       end
 
       # Flatten only bounded local references. No network resolution, descriptions or examples.
-      def expand(node, depth = 0)
+      def expand(node, depth = 0, branch: false)
         @nodes += 1
         raise Error, :unsupported_schema unless node.is_a?(Hash) && depth <= 10 && @nodes <= 256
         if node.key?("$ref")
@@ -113,38 +115,65 @@ module DiscourseChatbot
             raise Error, :unsupported_schema
           end
           section, name = path.delete_prefix("#/").split("/")
-          return expand(@original.dig(section, name.gsub("~1", "/").gsub("~0", "~")), depth + 1)
+          target = @original.dig(section, name.gsub("~1", "/").gsub("~0", "~"))
+          return expand(target, depth + 1, branch: branch)
         end
-        keys =
-          node.keys - CONSTRAINTS - DECORATIONS -
-            %w[$schema $defs definitions properties required additionalProperties items oneOf anyOf]
-        raise Error, :unsupported_schema if keys.any? || node.key?("x-mcp-header")
-        output = node.slice(*CONSTRAINTS)
+        keys = node.keys
+        unsupported =
+          keys - CONSTRAINTS - DECORATIONS - ALTERNATIVES - OBJECT_KEYS -
+            %w[$schema $defs definitions items]
+        raise Error, :unsupported_schema if unsupported.any? || node.key?("x-mcp-header")
         types = Array(node["type"])
-        if (types - TYPES).any? || (types.empty? && (node.keys & %w[enum const oneOf anyOf]).empty?)
-          raise Error, :unsupported_schema
-        end
-        %w[oneOf anyOf].each do |key|
-          next unless node.key?(key)
+        alternatives = ALTERNATIVES & keys
+        object = types.include?("object") || keys.intersect?(OBJECT_KEYS)
+        constrained =
+          types.any? || alternatives.any? || keys.intersect?(%w[enum const]) || (branch && object)
+        raise Error, :unsupported_schema if !constrained || (types - TYPES).any?
+
+        output = node.slice(*CONSTRAINTS)
+        alternatives.each do |key|
           if depth.zero? || !node[key].is_a?(Array) || node[key].empty?
             raise Error, :unsupported_schema
           end
-          output[key] = node[key].map { |child| expand(child, depth + 1) }
+          output[key] = node[key].map { |child| expand(child, depth + 1, branch: true) }
         end
-        if types.include?("object")
-          fields = node.fetch("properties", {})
-          raise Error, :unsupported_schema unless fields.is_a?(Hash)
-          output["properties"] = fields.transform_values { |child| expand(child, depth + 1) }
-          output["required"] = node.fetch("required", [])
-          unless output["required"].is_a?(Array) && (output["required"] - fields.keys).empty? &&
-                   [true, false].include?(node.fetch("additionalProperties", false))
-            raise Error, :unsupported_schema
+        if object
+          output.merge!(object_constraints(node, depth, shared: branch || alternatives.any?))
+        end
+        unless @output || branch || output.key?("additionalProperties")
+          if alternatives.any? && object_fields?(output)
+            # Closing branches independently can turn an ambiguous oneOf into a single match.
+            output["unevaluatedProperties"] = false
+          elsif object
+            output["additionalProperties"] = false
           end
-          output["additionalProperties"] = @output && node.fetch("additionalProperties", true)
         end
-        output["items"] = expand(node.fetch("items"), depth + 1) if types.include?("array")
+        if types.include?("array") || node.key?("items")
+          output["items"] = expand(node.fetch("items"), depth + 1)
+        end
         raise Error, :unsupported_schema if depth.zero? && !JSONSchemer.valid_schema?(output)
         output
+      end
+
+      def object_constraints(node, depth, shared:)
+        fields = node.fetch("properties", {})
+        required = node.fetch("required", [])
+        additional = node.fetch("additionalProperties", true)
+        unless fields.is_a?(Hash) && required.is_a?(Array) && [true, false].include?(additional)
+          raise Error, :unsupported_schema
+        end
+        raise Error, :unsupported_schema if !shared && (required - fields.keys).any?
+        constraints = {
+          "properties" => fields.transform_values { |child| expand(child, depth + 1) },
+          "required" => required,
+        }
+        constraints["additionalProperties"] = false unless additional
+        constraints
+      end
+
+      def object_fields?(schema)
+        schema.key?("properties") ||
+          ALTERNATIVES.any? { |key| schema[key]&.any? { |child| object_fields?(child) } }
       end
     end
   end

@@ -63,6 +63,148 @@ RSpec.describe DiscourseChatbot::Mcp::Schema do
     end
   end
 
+  it "applies object constraints to an untyped enum for both exposed and fixed inputs" do
+    allowed = { "scope" => "public" }
+    denied = { "scope" => "private" }
+    filter = {
+      "enum" => [allowed, denied, {}],
+      "properties" => {
+        "scope" => {
+          "const" => "public",
+        },
+      },
+      "required" => ["scope"],
+    }
+    original = { "type" => "object", "properties" => { "filter" => filter } }
+    schema = described_class.new(original, ["filter"], {})
+
+    expect(schema.projection.dig("properties", "filter")).to include(filter)
+    expect(schema.arguments("filter" => allowed)).to eq("filter" => allowed)
+    [denied, {}].each do |value|
+      expect { schema.arguments("filter" => value) }.to raise_error(
+        DiscourseChatbot::Mcp::Error,
+        "invalid_arguments",
+      )
+    end
+    expect { described_class.new(original, [], { "filter" => denied }) }.to raise_error(
+      DiscourseChatbot::Mcp::Error,
+      "invalid_fixed",
+    )
+  end
+
+  it "keeps item constraints on an untyped enum of arrays" do
+    values = { "enum" => [[1], [-1]], "items" => { "type" => "integer", "minimum" => 0 } }
+    original = { "type" => "object", "properties" => { "values" => values } }
+    schema = described_class.new(original, ["values"], {})
+
+    expect(schema.arguments("values" => [1])).to eq("values" => [1])
+    expect { schema.arguments("values" => [-1]) }.to raise_error(
+      DiscourseChatbot::Mcp::Error,
+      "invalid_arguments",
+    )
+  end
+
+  %w[oneOf anyOf].each do |keyword|
+    it "accepts each nested #{keyword} object and restricts fields to the matching branch" do
+      alternatives =
+        %w[title author].map do |field|
+          {
+            "type" => "object",
+            "properties" => {
+              field => {
+                "type" => "string",
+              },
+            },
+            "required" => [field],
+          }
+        end
+      filter = { "type" => "object", keyword => alternatives }
+      original = { "type" => "object", "properties" => { "filter" => filter } }
+      schema = described_class.new(original, ["filter"], {})
+
+      [{ "title" => "Guide" }, { "author" => "Pat" }].each do |value|
+        expect(schema.arguments("filter" => value)).to eq("filter" => value)
+      end
+      [{}, { "title" => 5 }, { "author" => "Pat", "hidden" => true }].each do |value|
+        expect { schema.arguments("filter" => value) }.to raise_error(
+          DiscourseChatbot::Mcp::Error,
+          "invalid_arguments",
+        )
+      end
+
+      filter["additionalProperties"] = false
+      closed = described_class.new(original, ["filter"], {})
+      expect { closed.arguments("filter" => { "title" => "Guide" }) }.to raise_error(
+        DiscourseChatbot::Mcp::Error,
+        "invalid_arguments",
+      )
+    end
+  end
+
+  it "keeps shared constraints on an untyped anyOf and allows fields in the matching branch" do
+    filter = {
+      "properties" => {
+        "scope" => {
+          "const" => "public",
+        },
+      },
+      "required" => ["scope"],
+      "anyOf" => [
+        {
+          "type" => "object",
+          "properties" => {
+            "title" => {
+              "type" => "string",
+            },
+          },
+          "required" => ["title"],
+        },
+        { "type" => "null" },
+      ],
+    }
+    original = { "type" => "object", "properties" => { "filter" => filter } }
+    schema = described_class.new(original, ["filter"], {})
+    allowed = { "title" => "Guide", "scope" => "public" }
+
+    expect(schema.arguments("filter" => allowed)).to eq("filter" => allowed)
+    expect(schema.arguments("filter" => nil)).to eq("filter" => nil)
+    [
+      allowed.except("scope"),
+      allowed.merge("scope" => "private"),
+      allowed.merge("other" => 1),
+    ].each do |value|
+      expect { schema.arguments("filter" => value) }.to raise_error(
+        DiscourseChatbot::Mcp::Error,
+        "invalid_arguments",
+      )
+    end
+  end
+
+  it "rejects an input matching two oneOf branches even when one declares more fields" do
+    title = { "title" => { "type" => "string" } }
+    filter = {
+      "type" => "object",
+      "oneOf" => [
+        { "properties" => title, "required" => ["title"] },
+        {
+          "properties" => title.merge("author" => { "type" => "string" }),
+          "required" => ["author"],
+        },
+      ],
+    }
+    original = { "type" => "object", "properties" => { "filter" => filter } }
+    schema = described_class.new(original, ["filter"], {})
+
+    expect(schema.arguments("filter" => { "author" => "Pat" })).to eq(
+      "filter" => {
+        "author" => "Pat",
+      },
+    )
+    expect {
+      schema.arguments("filter" => { "title" => "Guide", "author" => "Pat" })
+    }.to raise_error(DiscourseChatbot::Mcp::Error, "invalid_arguments")
+  end
+
   it "rejects over-nested arguments and does not use a remote reference resolver" do
     schema = described_class.new(definition["inputSchema"], ["query"], {})
     input = 17.times.reduce("query") { |item| [item] }
