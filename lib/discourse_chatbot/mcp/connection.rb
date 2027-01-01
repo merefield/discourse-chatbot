@@ -6,6 +6,26 @@ module DiscourseChatbot
       INFO = { name: "discourse-chatbot", version: "1" }.freeze
       SDK = Gem.loaded_specs.key?("mcp")
 
+      # The SDK clears the session ID before a failed notification escapes connect.
+      # Close while the ID is still available and the handshake's HTTP limits apply.
+      module HandshakeCleanup
+        def send_request(request:)
+          super
+        rescue StandardError
+          close_failed_session if request[:method] == "notifications/initialized"
+          raise
+        end
+
+        private
+
+        def close_failed_session
+          Timeout.timeout(1) { close }
+        rescue StandardError
+          # Preserve the negotiation error and its retry delay.
+          nil
+        end
+      end
+
       attr_reader :protocol_version, :http
 
       def initialize(server, transport: SDK ? :sdk : :compatibility)
@@ -19,7 +39,7 @@ module DiscourseChatbot
         cursors = Set.new
         cursor = nil
         pages = SiteSetting.chatbot_mcp_pages
-        limit(
+        with_transport(
           seconds: @server.timeout_seconds,
           total_bytes: SiteSetting.chatbot_mcp_catalogue_bytes,
           requests: pages + 3,
@@ -44,7 +64,7 @@ module DiscourseChatbot
       end
 
       def call(name, arguments, seconds: @server.timeout_seconds, &authorize)
-        limit(seconds: seconds, requests: 8) do
+        with_transport(seconds: seconds, requests: 8) do
           begin
             connect
             authorize&.call
@@ -56,7 +76,7 @@ module DiscourseChatbot
             end
             result
           rescue BoundedHttp::Error => error
-            raise unless error.code == "session_expired" && !@reconnected
+            raise unless @transport && error.code == "session_expired" && !@reconnected
             @reconnected = true
             @transport = nil
             retry
@@ -65,35 +85,49 @@ module DiscourseChatbot
       end
 
       def close(seconds: 1)
-        limit(seconds: seconds, requests: 1) { @transport.close } if @transport && seconds.positive?
+        transport = @transport || @pending_transport
+        limit(seconds: seconds, requests: 1) { transport.close } if transport && seconds.positive?
       rescue Error
         # A failed DELETE must not replace a completed read.
         nil
       ensure
         @transport = nil
+        @pending_transport = nil
       end
 
       private
 
+      def with_transport(seconds:, **limits, &block)
+        if @pending_transport
+          deadline = Mcp.now + [seconds, @server.timeout_seconds].min
+          close(seconds: [seconds, 1].min)
+          seconds = deadline - Mcp.now
+        end
+        limit(seconds: seconds, **limits, &block)
+      end
+
       def connect
         return if @transport
-        transport =
+        @pending_transport =
           if @implementation == :sdk
             # The SDK's relative "mcp/client" autoload can resolve to another plugin's file.
             directory = Gem.loaded_specs.fetch("mcp").full_gem_path
             require File.join(directory, "lib/mcp/client")
             require File.join(directory, "lib/mcp")
-            ::MCP::Client::HTTP.new(
-              url: @server.endpoint,
-              max_message_bytes: SiteSetting.chatbot_mcp_response_bytes,
-              max_reconnection_wait: 0.01,
-            ) { |builder| @http.install(builder) }
+            ::MCP::Client::HTTP
+              .new(
+                url: @server.endpoint,
+                max_message_bytes: SiteSetting.chatbot_mcp_response_bytes,
+                max_reconnection_wait: 0.01,
+              ) { |builder| @http.install(builder) }
+              .extend(HandshakeCleanup)
           else
             CompatibilityTransport.new(@server.endpoint, @http)
           end
-        transport.connect(client_info: INFO, mode: :auto)
-        @protocol_version = transport.protocol_version
-        @transport = transport
+        @pending_transport.connect(client_info: INFO, mode: :auto)
+        @protocol_version = @pending_transport.protocol_version
+        @transport = @pending_transport
+        @pending_transport = nil
       end
 
       def rpc(method, params)

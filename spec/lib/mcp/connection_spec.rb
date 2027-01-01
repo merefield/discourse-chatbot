@@ -92,6 +92,65 @@ RSpec.describe DiscourseChatbot::Mcp::Connection do
         ).to have_been_made.once
       end
 
+      it "closes a partially initialized session and negotiates afresh after a failed notification" do
+        calls = []
+        serve_catalogue(endpoint, tools: [definition], calls: calls, classic: true)
+        stub_request(:post, endpoint)
+          .with { |request| JSON.parse(request.body)["method"] == "notifications/initialized" }
+          .to_return(status: 503, headers: { "Retry-After" => "17" })
+        stub_request(:delete, endpoint).to_return(status: 500)
+
+        expect { client.catalogue }.to raise_error(
+          DiscourseChatbot::Mcp::Error,
+          "unavailable",
+        ) do |error|
+          expect(error.retry_after).to eq(17)
+        end
+        serve_catalogue(endpoint, tools: [definition], calls: calls)
+        stub_request(:delete, endpoint).to_return(status: 500)
+        expect(client.catalogue).to eq([definition])
+        client.close
+        expect(
+          a_request(:delete, endpoint).with(headers: { "Mcp-Session-Id" => "catalogue" }),
+        ).to have_been_made.once
+        expect(calls.pluck("method")).to eq(
+          %w[server/discover initialize server/discover tools/list],
+        )
+        expect(a_request(:delete, endpoint)).to have_been_made.once
+      end
+
+      it "keeps an interrupted handshake available for bounded teardown only" do
+        serve_catalogue(endpoint, tools: [definition], classic: true)
+        stub_request(:post, endpoint)
+          .with { |request| JSON.parse(request.body)["method"] == "notifications/initialized" }
+          .to_return { throw :interrupted }
+
+        catch(:interrupted) do
+          client.catalogue
+        ensure
+          client.close
+        end
+        expect(
+          a_request(:delete, endpoint).with(headers: { "Mcp-Session-Id" => "catalogue" }),
+        ).to have_been_made.once
+      end
+
+      it "does not replay a failed handshake as an expired tool call" do
+        calls = []
+        serve_catalogue(endpoint, tools: [definition], calls: calls, classic: true)
+        stub_request(:post, endpoint)
+          .with { |request| JSON.parse(request.body)["method"] == "notifications/initialized" }
+          .to_return(status: 404)
+
+        expect { client.call("search", { "query" => "how" }) }.to raise_error(
+          DiscourseChatbot::Mcp::Error,
+          "session_expired",
+        )
+        client.close
+        expect(calls.pluck("method")).to eq(%w[server/discover initialize])
+        expect(a_request(:delete, endpoint)).to have_been_made.once
+      end
+
       it "honours rate limits without retrying with a different lifecycle" do
         stub_request(:post, endpoint).to_return(status: 429, headers: { "Retry-After" => "90" })
         expect { client.catalogue }.to raise_error(
