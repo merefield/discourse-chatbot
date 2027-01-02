@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-class RenameChatbotForceAToolSettingValue < ActiveRecord::Migration[8.0]
+class RenameChatbotForceAToolSettingValue < ActiveRecord::Migration[7.2]
   SETTING_NAME = "chatbot_tool_choice_first_iteration"
   OLD_VALUE = "force_a_function"
   NEW_VALUE = "force_a_tool"

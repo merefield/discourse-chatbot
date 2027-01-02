@@ -28,39 +28,24 @@ module DiscourseChatbot
     def evaluate(tools:, definitions:, prompt:, opts:)
       names = tools.keys
       return result(names, [], "no_tools") if names.empty?
-      return fallback(names, "not_configured") unless SystemOneClient.configured?
+      return fallback(names, "not_configured") unless DecisionClient.configured?
 
       state = selection_state(tools, definitions, prompt, opts)
       return fallback(names, "empty_query") if state[:query].blank?
-      if JSON.generate(state).length > MAX_STATE_CHARACTERS
-        return fallback(names, "context_too_large")
-      end
-
-      questions =
-        names.each_with_index.to_h do |name, index|
-          [
-            "tool_#{index}",
-            {
-              type: "choice",
-              instructions: {
-                task: INSTRUCTIONS,
-                tool: "Evaluate state.tools[#{index}] (#{name}).",
-              },
-              criteria: CRITERIA,
-            },
-          ]
-        end
       if SiteSetting.chatbot_system_one_tool_selection_context.length > 4000
         return fallback(names, "context_too_large")
       end
 
-      response = SystemOneClient.new.evaluate(state: state, questions: questions)
+      client = DecisionClient.new
+      request = bounded_request(client, tools, state, opts[:required_tool])
+      return fallback(names, "context_too_large") unless request
+      names, questions, excluded = request
+      response = client.evaluate(state: state, questions: questions)
       answers = response.fetch("answers")
       threshold = SiteSetting.chatbot_system_one_tool_removal_threshold
       decisions =
         names.each_with_index.to_h do |name, index|
           answer = answers.fetch("tool_#{index}")
-          validate_answer!(answer)
           [
             name,
             {
@@ -77,6 +62,10 @@ module DiscourseChatbot
             decision[:probabilities].fetch("irrelevant") >= threshold
         end
       protected_names = []
+      if opts[:required_tool] && names.include?(opts[:required_tool])
+        protected_names << opts[:required_tool]
+        removed.delete(opts[:required_tool])
+      end
       forced_choice = SiteSetting.chatbot_tool_choice_first_iteration
       if forced_choice == Bot::FORCE_LOCAL_SEARCH_TOOL && names.include?("local_forum_search")
         protected_names << "local_forum_search"
@@ -94,16 +83,17 @@ module DiscourseChatbot
         removed,
         outcome,
         {
-          model: response.fetch("model"),
+          **client.metrics,
+          budget_excluded: excluded,
           threshold: threshold,
           decisions: decisions,
           protected_tools: protected_names,
-          usage: response["usage"],
         },
       )
     rescue StandardError => error
-      Rails.logger.warn("Chatbot: System One tool selection failed: #{error.class}")
-      fallback(names, error.class.name)
+      reason = DecisionClient.failure(error)
+      Rails.logger.warn("Chatbot tool selection failed (#{reason})")
+      fallback(names, reason, client&.metrics, excluded)
     end
 
     private
@@ -171,30 +161,70 @@ module DiscourseChatbot
         conversation: conversation,
         tools:
           definitions.map do |definition|
-            definition.merge(
+            descriptor =
+              if tools.fetch(definition.fetch("name")).is_a?(Mcp::RemoteTool)
+                definition.slice("name", "description")
+              else
+                definition
+              end
+            descriptor.merge(
               "requires_user_intent" => tools.fetch(definition.fetch("name")).requires_user_intent?,
             )
           end,
       }
     end
 
-    def validate_answer!(answer)
-      probabilities = answer.fetch("probabilities")
-      valid_probability = ->(value) do
-        value.is_a?(Numeric) && value.finite? && value.between?(0, 1)
-      end
-      unless answer["type"] == "choice" && CRITERIA.key?(answer.fetch("choice").to_sym) &&
-               probabilities.is_a?(Hash) &&
-               probabilities.keys.sort == CRITERIA.keys.map(&:to_s).sort &&
-               probabilities.values.all?(&valid_probability) &&
-               (probabilities.values.sum - 1).abs < 0.01 &&
-               valid_probability.call(answer.fetch("confidence"))
-        raise "Invalid System One tool-selection answer"
+    def questions_for(names)
+      names.each_with_index.to_h do |name, index|
+        [
+          "tool_#{index}",
+          {
+            type: "choice",
+            instructions: {
+              task: INSTRUCTIONS,
+              tool: "Evaluate state.tools[#{index}] (#{name}).",
+            },
+            criteria: CRITERIA,
+          },
+        ]
       end
     end
 
-    def fallback(names, reason)
-      result(names, [], "fallback", { reason: reason })
+    def bounded_request(client, tools, state, required)
+      remote =
+        state[:tools].select { |item| tools.fetch(item.fetch("name")).is_a?(Mcp::RemoteTool) }
+      excluded = []
+      if remote.any?
+        limit = SiteSetting.chatbot_mcp_selector_characters
+        remote.reverse_each do |item|
+          break if JSON.generate(remote).length <= limit
+          item.delete("description")
+        end
+      end
+      loop do
+        names = state[:tools].pluck("name")
+        return if names.empty?
+        if (remote.empty? || JSON.generate(remote).length <= limit) &&
+             JSON.generate(state).length <= MAX_STATE_CHARACTERS &&
+             names.size <= DecisionClient::MAX_QUESTIONS
+          questions = questions_for(names)
+          return names, questions, excluded if client.fits?(state: state, questions: questions)
+        end
+        item = remote.reverse_each.find { |tool| tool["name"] != required }
+        return unless item
+        excluded << item["name"]
+        remote.delete(item)
+        state[:tools].delete(item)
+      end
+    end
+
+    def fallback(names, reason, metrics = nil, excluded = nil)
+      result(
+        names,
+        [],
+        "fallback",
+        { **(metrics || {}), reason: reason, budget_excluded: Array(excluded) },
+      )
     end
 
     def result(names, removed, outcome, details = {})

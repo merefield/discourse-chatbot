@@ -1,13 +1,23 @@
 # frozen_string_literal: true
 # name: discourse-chatbot
 # about: a plugin that allows you to have a conversation with a configurable chatbot in Chat, Topics and Private Messages
-# version: 3.2.4
+# version: 3.3.0
 # authors: merefield
 # url: https://github.com/merefield/discourse-chatbot
 
 gem "domain_name", "0.6.20240107", { require: false }
 gem "http-cookie", "1.0.8", { require: false }
 gem "event_stream_parser", "1.0.0", { require: false }
+# ruby-openai relies on these gems even on hosts that don't bundle them.
+gem "multipart-post", "2.4.1", { require: false } unless Gem.loaded_specs.key?("multipart-post")
+unless Gem.loaded_specs.key?("faraday-multipart")
+  gem "faraday-multipart", "1.2.0", { require: false }
+end
+# Older hosts pin json_schemer 2.3. The SDK requires 2.4 and cannot replace a host gem.
+if Gem.loaded_specs["json_schemer"] &&
+     Gem.loaded_specs["json_schemer"].version >= Gem::Version.new("2.4")
+  gem "mcp", "1.15.0", { require: false }
+end
 gem "ruby-openai", "8.1.0", { require: false }
 # google search
 gem "google_search_results", "2.2.0"
@@ -184,13 +194,16 @@ end
 require_relative "lib/discourse_chatbot/engine"
 
 enabled_site_setting :chatbot_enabled
+add_admin_route "discourse_chatbot.title", "discourse-chatbot", use_new_show_route: true
 register_asset "stylesheets/common/chatbot_common.scss"
+register_asset "stylesheets/common/chatbot_mcp.scss"
 register_asset "stylesheets/mobile/chatbot_mobile.scss", :mobile
 register_svg_icon "robot"
 
 DiscoursePluginRegistry.serialized_current_user_fields << "chatbot_user_prefs_disable_quickchat_pm_composer_popup_mobile"
 
 after_initialize do
+  Rails.application.config.filter_parameters |= %i[fixed_arguments sample_input]
   reloadable_patch { ::PostRevisor.prepend ::DiscourseChatbot::PostRevisorExtension }
 
   # Allow user to disable quickchat Composer popup on mobile PMs

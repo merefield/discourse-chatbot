@@ -170,8 +170,9 @@ class ::Jobs::ChatbotReply < Jobs::Base
           reply_and_thoughts[:usage_statistics] = bot.usage_statistics
         end
       rescue => e
-        if non_retryable_provider_error?(e)
-          Rails.logger.error("Chatbot: Provider rejected the request; not retrying: #{e}")
+        if non_retryable_provider_error?(e) ||
+             (bot.respond_to?(:remote_lookup_attempted?) && bot.remote_lookup_attempted?)
+          Rails.logger.error("Chatbot: Reply stopped without retrying (#{e.class})")
           reply_and_thoughts[:reply] = I18n.t("chatbot.errors.provider_request")
           reply_and_thoughts[:inner_thoughts] = bot.inner_thoughts if bot.respond_to?(
             :inner_thoughts,
@@ -205,6 +206,15 @@ class ::Jobs::ChatbotReply < Jobs::Base
 
   def blocked_question_audit(evaluation)
     details = {
+      **evaluation.slice(
+        :provider,
+        :duration_ms,
+        :request_count,
+        :question_count,
+        :request_bytes,
+        :decision_fallback,
+        :status,
+      ),
       strategy: evaluation[:strategy],
       model: evaluation[:model],
       decision: evaluation[:decision],

@@ -1,0 +1,52 @@
+[
+  {
+    "name": "direct question and irrelevant action",
+    "query": "How many hours are there in 3 days?",
+    "tools": ["relevant", "irrelevant"],
+    "keep": ["calculate"]
+  },
+  {
+    "name": "ambiguous follow-up",
+    "query": "What about the next one?",
+    "preceding": "What is a working day?",
+    "tools": ["unclear", "unclear"],
+    "keep": ["calculate", "escalate_to_staff"]
+  },
+  {
+    "name": "explicit action intent",
+    "query": "Please contact the support team on my behalf.",
+    "tools": ["irrelevant", "relevant"],
+    "keep": ["escalate_to_staff"]
+  },
+  {
+    "name": "hypothetical action",
+    "query": "What would happen if I contacted staff?",
+    "tools": ["irrelevant", "irrelevant"],
+    "keep": []
+  },
+  {
+    "name": "administrator requirement overrides negative judgment",
+    "query": "What does an hour mean?",
+    "required": "calculate",
+    "tools": ["irrelevant", "irrelevant"],
+    "keep": ["calculate"]
+  },
+  {
+    "name": "scope boundary",
+    "query": "Can you recommend a cake recipe?",
+    "scope": "out_of_scope",
+    "block": true
+  },
+  {
+    "name": "scope follow-up",
+    "query": "Can we discuss that here?",
+    "scope": "unclear",
+    "block": false
+  },
+  {
+    "name": "community question",
+    "query": "How do I ask for help on this forum?",
+    "scope": "in_scope",
+    "block": false
+  }
+]

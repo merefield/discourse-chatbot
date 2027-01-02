@@ -29,7 +29,10 @@ describe DiscourseChatbot::ToolSelector do
     }
   end
 
-  before { SiteSetting.chatbot_system_one_key = "test-key" }
+  before do
+    SiteSetting.chatbot_decision_provider = "jev"
+    SiteSetting.chatbot_system_one_key = "test-key"
+  end
 
   it "removes only confidently irrelevant tools and reports the actual selection" do
     SiteSetting.chatbot_system_one_tool_selection_context = "Use calculation for arithmetic."

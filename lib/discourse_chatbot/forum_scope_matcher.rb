@@ -11,9 +11,13 @@ module DiscourseChatbot
         "The scope descriptions or conversation context are insufficient to determine relevance. Do not assume a short or ambiguous follow-up is unrelated.",
     }.freeze
 
+    def initialize(client = DecisionClient.new)
+      @client = client
+    end
+
     def evaluate(question, submission: nil)
       response =
-        SystemOneClient.new.evaluate(
+        @client.evaluate(
           state: {
             forum: {
               title: SiteSetting.title,
@@ -36,17 +40,6 @@ module DiscourseChatbot
       choice = answer.fetch("choice")
       probabilities = answer.fetch("probabilities")
       confidence = answer.fetch("confidence")
-      valid_probability = ->(value) do
-        value.is_a?(Numeric) && value.finite? && value.between?(0, 1)
-      end
-      unless answer["type"] == "choice" && CRITERIA.key?(choice.to_sym) &&
-               probabilities.is_a?(Hash) &&
-               probabilities.keys.sort == CRITERIA.keys.map(&:to_s).sort &&
-               probabilities.values.all?(&valid_probability) &&
-               (probabilities.values.sum - 1).abs < 0.01 && valid_probability.call(confidence)
-        raise "Invalid System One scope answer"
-      end
-
       probability = probabilities.fetch("out_of_scope")
       threshold = SiteSetting.chatbot_system_one_out_of_scope_threshold
       blocked = choice == "out_of_scope" && probability >= threshold
@@ -55,14 +48,13 @@ module DiscourseChatbot
         blocked: blocked,
         outcome: blocked ? "system_one_blocked" : "system_one_allowed",
         strategy: "system_one",
-        model: response.fetch("model"),
+        **@client.metrics,
         decision: choice,
         reason: reason,
         probabilities: probabilities,
         probability: probability,
         confidence: confidence,
         threshold: threshold,
-        usage: response["usage"],
       }
     end
 

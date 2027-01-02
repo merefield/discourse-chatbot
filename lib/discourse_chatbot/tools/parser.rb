@@ -36,6 +36,7 @@ module DiscourseChatbot
       end
 
       def self.tool_to_json(tool)
+        return tool.definition if tool.is_a?(Mcp::RemoteTool)
         params = {}
         tool.parameters.each do |param|
           params.merge!("#{param[:name]}": {})

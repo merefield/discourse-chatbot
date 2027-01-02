@@ -38,7 +38,7 @@ module DiscourseChatbot
         config = {
           access_token: SiteSetting.public_send(provider_config[:token_setting]),
           uri_base: custom_uri_base.presence || provider_config[:uri_base],
-          log_errors: SiteSetting.chatbot_enable_verbose_rails_logging != "off",
+          log_errors: !Mcp.active? && SiteSetting.chatbot_enable_verbose_rails_logging != "off",
         }
         if provider == "open_ai" && azure
           config[:api_type] = :azure
@@ -56,6 +56,7 @@ module DiscourseChatbot
       private
 
       def add_logging_middleware(faraday)
+        return if Mcp.active?
         if SiteSetting.chatbot_enable_verbose_console_logging
           faraday.response :logger, Logger.new($stdout), bodies: true, headers: false
         end
@@ -230,16 +231,19 @@ module DiscourseChatbot
       end
     end
 
-    def responses_tools(tools)
+    def responses_tools(tools, non_strict: [])
       return nil if tools.blank?
 
       tools.map do |tool|
-        {
+        definition = {
           type: "function",
           name: tool["name"],
           description: tool["description"],
           parameters: tool["parameters"],
         }
+        # Responses can otherwise silently make optional arguments mandatory.
+        definition[:strict] = false if non_strict.include?(tool["name"])
+        definition
       end
     end
 

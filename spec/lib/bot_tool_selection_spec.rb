@@ -50,6 +50,7 @@ describe DiscourseChatbot::Bot, "#get_response" do
   before do
     DiscourseChatbot::Tool.stubs(:descendants).returns([])
     SiteSetting.chatbot_system_one_tool_selection_enabled = true
+    SiteSetting.chatbot_decision_provider = "jev"
     SiteSetting.chatbot_system_one_key = "test-key"
     SiteSetting.chatbot_tools_low_trust = "calculate|wikipedia"
     SiteSetting.chatbot_open_ai_model_low_trust = "gpt-4.1-mini"

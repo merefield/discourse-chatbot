@@ -42,9 +42,10 @@ module ::DiscourseChatbot
     REVIEW_TOKEN_LIMIT = 96
     JUDGE_TOKEN_LIMIT = 8
 
-    def initialize(opts, tools = true)
+    def initialize(opts = nil, tools = true, answer_client: nil, **options)
+      opts = (opts || {}).merge(options)
       @llm_client = LlmClient.new(opts)
-      @client = @llm_client.client
+      @client = answer_client || @llm_client.client
       @model_name = @llm_client.model_name
       @total_tokens = 0
       @chain_tokens = 0
@@ -65,6 +66,7 @@ module ::DiscourseChatbot
     end
 
     def tool_enabled?(tool_name)
+      return @tool_mapping.key?(tool_name) if @mcp&.remote?(tool_name)
       if @tool_selection_applied
         if tool_name == "user_information"
           return @tool_mapping.values.any? { |tool| tool.is_a?(Tools::UserInformation) }
@@ -74,8 +76,21 @@ module ::DiscourseChatbot
       @enabled_tool_names.include?(tool_name)
     end
 
+    def callable_tool_names
+      @tool_mapping.keys
+    end
+
+    def remote_lookup_attempted?
+      @mcp && @mcp.execution.calls.any?
+    end
+
     def inner_thoughts
-      Array(@initial_inner_thoughts) + Array(@inner_thoughts)
+      entries = Array(@initial_inner_thoughts) + Array(@inner_thoughts)
+      return entries unless @mcp
+      entries.reject do |entry|
+        entry[:tool_calls] || entry[:role] == "tool" ||
+          %w[reasoning_summary advanced_local_reasoning_review].include?(entry[:type])
+      end
     end
 
     def usage_statistics
@@ -146,7 +161,8 @@ module ::DiscourseChatbot
     end
 
     def responses_tools
-      @llm_client.responses_tools(@tool_definitions)
+      projected = @mcp ? @mcp.candidates.selected.map(&:local_name) : []
+      @llm_client.responses_tools(@tool_definitions, non_strict: projected)
     end
 
     def normalize_responses_response(response)
@@ -172,7 +188,10 @@ module ::DiscourseChatbot
     def get_response(prompt, opts)
       @initial_inner_thoughts = Array(opts[:initial_inner_thoughts]).deep_dup
       @inner_thoughts = []
-      select_tools(prompt, opts) if SiteSetting.chatbot_system_one_tool_selection_enabled
+      if !@mcp&.failure && SiteSetting.chatbot_system_one_tool_selection_enabled &&
+           DecisionClient.configured?
+        select_tools(prompt, opts)
+      end
 
       private_discussion = opts[:private] || false
       system_message = {
@@ -183,6 +202,7 @@ module ::DiscourseChatbot
       prompt.unshift(system_message)
 
       dynamic_system_message_parts = []
+      dynamic_system_message_parts << @mcp.instruction if @mcp&.instruction
       if !tool_enabled?("calculate")
         dynamic_system_message_parts << I18n.t(
           "chatbot.prompt.system.rag.current_date",
@@ -204,7 +224,13 @@ module ::DiscourseChatbot
 
       @chat_history += prompt
 
-      res = generate_response(opts)
+      begin
+        res = generate_response(opts)
+        @mcp&.revalidate!
+      rescue Mcp::Error => error
+        raise unless @mcp && error.code == "revoked"
+        res = mcp_refusal
+      end
 
       {
         reply: res["choices"][0]["message"]["content"],
@@ -214,6 +240,8 @@ module ::DiscourseChatbot
         cached_tokens: @cached_tokens,
         cache_write_tokens: @cache_write_tokens,
       }
+    ensure
+      @mcp&.finish(usage_statistics, @tool_mapping.keys, @decision_audit)
     end
 
     def select_tools(prompt, opts)
@@ -222,20 +250,31 @@ module ::DiscourseChatbot
           tools: @tool_mapping,
           definitions: @tool_definitions,
           prompt: prompt,
-          opts: opts,
+          opts: @mcp ? opts.merge(required_tool: @mcp.required_name) : opts,
         )
       retained = selection.fetch(:retained_tool_names)
       @tool_mapping = @tool_mapping.slice(*retained)
+      audit = selection.fetch(:audit)
+      excluded = Array(audit[:budget_excluded])
+      if @mcp
+        excluded.each { |name| @mcp.candidates.reasons[name] = "selector_limit" }
+        audit[:removed_tools].each do |name|
+          @mcp.candidates.reasons[name] = "selection" if @mcp.remote?(name)
+        end
+      end
       requested_mode = SiteSetting.chatbot_system_one_tool_selection_mode
       @restrict_tool_calls =
         requested_mode == "restrict_calls" && @llm_client.supports_allowed_tools?
-      if !@restrict_tool_calls
+      if !@restrict_tool_calls || excluded.any?
         @tool_definitions =
-          @tool_definitions.select { |definition| retained.include?(definition.fetch("name")) }
+          @tool_definitions.select do |definition|
+            name = definition.fetch("name")
+            @restrict_tool_calls ? excluded.exclude?(name) : retained.include?(name)
+          end
         @tools = @tool_definitions.map { |tool| { type: "function", function: tool } }.presence
       end
       @tool_selection_applied = true
-      audit = selection.fetch(:audit)
+      @decision_audit = audit
       effective_mode = @restrict_tool_calls ? "restrict_calls" : "remove_definitions"
       audit.merge!(requested_mode: requested_mode, effective_mode: effective_mode)
       audit[:mode_fallback_reason] = "unsupported_configuration" if requested_mode != effective_mode
@@ -358,15 +397,15 @@ module ::DiscourseChatbot
       system_message_suffixes.join("  ")
     end
 
-    def merge_tools(opts)
+    def self.local_tools(opts, enabled_names = configured_tool_names(opts[:trust_level]))
       tools = []
-      tools << ::DiscourseChatbot::Tools::Calculator.new if tool_enabled?("calculate")
-      if tool_enabled?("plot_function") && SiteSetting.chatbot_function_plot_enabled
+      tools << ::DiscourseChatbot::Tools::Calculator.new if enabled_names.include?("calculate")
+      if enabled_names.include?("plot_function") && SiteSetting.chatbot_function_plot_enabled
         tools << ::DiscourseChatbot::Tools::FunctionPlot.new
       end
-      tools << ::DiscourseChatbot::Tools::Wikipedia.new if tool_enabled?("wikipedia")
+      tools << ::DiscourseChatbot::Tools::Wikipedia.new if enabled_names.include?("wikipedia")
 
-      if opts[:private] && tool_enabled?("user_information")
+      if opts[:private] && enabled_names.include?("user_information")
         start_length = tools.length
         UserField
           .where(editable: true)
@@ -395,36 +434,38 @@ module ::DiscourseChatbot
           end
       end
 
-      tools << ::DiscourseChatbot::Tools::RemainingQuota.new if tool_enabled?("remaining_bot_quota")
-      if tool_enabled?("local_forum_search") && SiteSetting.chatbot_embeddings_enabled
+      if enabled_names.include?("remaining_bot_quota")
+        tools << ::DiscourseChatbot::Tools::RemainingQuota.new
+      end
+      if enabled_names.include?("local_forum_search") && SiteSetting.chatbot_embeddings_enabled
         tools << ::DiscourseChatbot::Tools::ForumSearch.new
       end
-      tools << ::DiscourseChatbot::Tools::Vision.new if tool_enabled?("vision")
-      tools << ::DiscourseChatbot::Tools::Paint.new if tool_enabled?("paint_picture")
-      if tool_enabled?("paint_edit_picture") &&
+      tools << ::DiscourseChatbot::Tools::Vision.new if enabled_names.include?("vision")
+      tools << ::DiscourseChatbot::Tools::Paint.new if enabled_names.include?("paint_picture")
+      if enabled_names.include?("paint_edit_picture") &&
            ::DiscourseChatbot::Tools::Paint.image_edit_supported?
         tools << ::DiscourseChatbot::Tools::PaintEdit.new
       end
 
-      if tool_enabled?("escalate_to_staff") && opts[:private] &&
+      if enabled_names.include?("escalate_to_staff") && opts[:private] &&
            opts[:type] == ::DiscourseChatbot::MESSAGE
         tools << ::DiscourseChatbot::Tools::EscalateToStaff.new
       end
-      if tool_enabled?("news") && SiteSetting.chatbot_news_api_token.present?
+      if enabled_names.include?("news") && SiteSetting.chatbot_news_api_token.present?
         tools << ::DiscourseChatbot::Tools::News.new
       end
-      if tool_enabled?("web_crawler") &&
+      if enabled_names.include?("web_crawler") &&
            !(
              SiteSetting.chatbot_firecrawl_api_token.blank? &&
                SiteSetting.chatbot_jina_api_token.blank?
            )
         tools << ::DiscourseChatbot::Tools::WebCrawler.new
       end
-      if tool_enabled?("web_search") &&
+      if enabled_names.include?("web_search") &&
            !(SiteSetting.chatbot_serp_api_key.blank? && SiteSetting.chatbot_jina_api_token.blank?)
         tools << ::DiscourseChatbot::Tools::WebSearch.new
       end
-      if tool_enabled?("stock_data") && SiteSetting.chatbot_marketstack_key.present?
+      if enabled_names.include?("stock_data") && SiteSetting.chatbot_marketstack_key.present?
         tools << ::DiscourseChatbot::Tools::StockData.new
       end
 
@@ -437,13 +478,16 @@ module ::DiscourseChatbot
 
           extension_tools << tool_class.new
         rescue StandardError => error
-          Rails.logger.warn(
-            "Chatbot: unable to load extension tool #{tool_class}: #{error.class}: #{error.message}",
-          )
+          Rails.logger.warn("Chatbot: unable to load extension tool #{tool_class}: #{error.class}")
         end
       end
       tools.concat(extension_tools.sort_by(&:name))
+    end
 
+    def merge_tools(opts)
+      tools = self.class.local_tools(opts, @enabled_tool_names)
+      @mcp = Mcp::Turn.build(opts, tools.map(&:name))
+      tools.concat(@mcp.tools) if @mcp
       @tool_definitions = parse_tools(tools)
       @tools = @tool_definitions.map { |tool| { type: "function", function: tool } }.presence
       @tool_mapping = create_tool_mapping(tools)
@@ -451,6 +495,10 @@ module ::DiscourseChatbot
     end
 
     def configured_tool_names(trust_level)
+      self.class.configured_tool_names(trust_level)
+    end
+
+    def self.configured_tool_names(trust_level)
       trust_level = TRUST_LEVELS.first if TRUST_LEVELS.exclude?(trust_level)
       SiteSetting.send("chatbot_tools_#{trust_level}_trust").split("|")
     end
@@ -465,6 +513,26 @@ module ::DiscourseChatbot
       tools.index_by(&:name)
     end
 
+    def completion_parameters(messages, parameter_overrides: {}, include_logprobs: nil)
+      if reasoning_model?
+        return(
+          responses_parameters(
+            messages,
+            include_reasoning_summary: SiteSetting.chatbot_open_ai_include_reasoning_summaries,
+          )
+        )
+      end
+
+      parameters =
+        chat_completions_parameters(messages).merge(
+          chat_completions_generation_parameters,
+          completion_token_limit_parameters,
+        )
+      include_logprobs = uncertainty_guided_reasoning? if include_logprobs.nil?
+      parameters[:logprobs] = true if include_logprobs && @logprobs_supported != false
+      parameters.merge!(parameter_overrides)
+    end
+
     def create_chat_completion(
       messages,
       use_tools = true,
@@ -473,26 +541,29 @@ module ::DiscourseChatbot
       include_logprobs: nil
     )
       begin
-        ::DiscourseChatbot.progress_debug_message <<~EOS
+        ::DiscourseChatbot.progress_debug_message <<~EOS unless @mcp
           I called the LLM to help me
           ------------------------------
           value of messages is: #{JSON.pretty_generate(messages)}
           +++++++++++++++++++++++++++++++
         EOS
 
+        if @mcp && (iteration > 1 || @tool_selection_applied || remote_lookup_attempted?)
+          remove_mcp_tools(@mcp.revalidate!(offer_tools: use_tools))
+        end
         force_local_search =
           iteration == 1 &&
             SiteSetting.chatbot_tool_choice_first_iteration == FORCE_LOCAL_SEARCH_TOOL &&
             @tool_mapping.key?("local_forum_search") &&
             @tool_definitions.any? { |tool| tool["name"] == "local_forum_search" }
 
+        parameters =
+          completion_parameters(
+            messages,
+            parameter_overrides: parameter_overrides,
+            include_logprobs: include_logprobs,
+          )
         if reasoning_model?
-          parameters =
-            responses_parameters(
-              messages,
-              include_reasoning_summary: SiteSetting.chatbot_open_ai_include_reasoning_summaries,
-            )
-
           if @tools
             parameters[:tools] = responses_tools
             if !use_tools || (@restrict_tool_calls && @tool_mapping.empty?)
@@ -524,17 +595,11 @@ module ::DiscourseChatbot
             end
           end
 
+          prepare_mcp_request(parameters, use_tools, iteration) if @mcp
           raw_response = @client.responses.create(parameters: parameters)
           track_token_usage(raw_response["usage"])
           res = normalize_responses_response(raw_response)
         else
-          parameters =
-            chat_completions_parameters(messages).merge(chat_completions_generation_parameters)
-          parameters.merge!(completion_token_limit_parameters)
-          include_logprobs = uncertainty_guided_reasoning? if include_logprobs.nil?
-          parameters[:logprobs] = true if include_logprobs && @logprobs_supported != false
-          parameters.merge!(parameter_overrides)
-
           if @tools
             parameters.merge!(tools: @tools)
             if !use_tools
@@ -555,6 +620,7 @@ module ::DiscourseChatbot
             end
           end
 
+          prepare_mcp_request(parameters, use_tools, iteration) if @mcp
           begin
             res = @client.chat(parameters: parameters)
           rescue => e
@@ -562,6 +628,7 @@ module ::DiscourseChatbot
 
             @logprobs_supported = false
             parameters.delete(:logprobs)
+            @mcp&.execution&.budget&.record!(parameters)
             Rails.logger.warn(
               "Chatbot: Chat Completions provider rejected logprobs; continuing without confidence data",
             )
@@ -570,7 +637,7 @@ module ::DiscourseChatbot
           track_token_usage(res["usage"])
         end
 
-        ::DiscourseChatbot.progress_debug_message <<~EOS
+        ::DiscourseChatbot.progress_debug_message <<~EOS unless @mcp
           +++++++++++++++++++++++++++++++++++++++
           The llm responded with
           #{JSON.pretty_generate(res)}
@@ -578,7 +645,7 @@ module ::DiscourseChatbot
         EOS
         res
       rescue => e
-        if e.respond_to?(:response)
+        if !@mcp && e.respond_to?(:response)
           status = e.response[:status]
           message = provider_error_message(e)
           Rails.logger.error(
@@ -589,6 +656,29 @@ module ::DiscourseChatbot
       end
     end
 
+    def prepare_mcp_request(parameters, use_tools, iteration)
+      if use_tools && iteration == 1 && @mcp.pending?
+        name = @mcp.required_name
+        parameters[:tool_choice] = if reasoning_model?
+          { type: "function", name: name }
+        else
+          { type: "function", function: { name: name } }
+        end
+      end
+      remove_mcp_tools(@mcp.fit!(parameters, use_tools: use_tools))
+    end
+
+    def remove_mcp_tools(removed)
+      return if removed.empty?
+      @tool_mapping.except!(*removed)
+      @tool_definitions.reject! { |tool| removed.include?(tool["name"]) }
+      @tools = @tool_definitions.map { |tool| { type: "function", function: tool } }.presence
+    end
+
+    def mcp_refusal
+      { "choices" => [{ "message" => { "content" => @mcp.refusal } }] }
+    end
+
     def generate_response(opts)
       iteration = 1
       tool_call_count = 0
@@ -596,6 +686,26 @@ module ::DiscourseChatbot
       max_iterations = SiteSetting.chatbot_chain_of_thought_max_iterations
       max_tool_calls = SiteSetting.chatbot_chain_of_thought_max_tool_calls
       max_url_repair_attempts = SiteSetting.chatbot_chain_of_thought_max_url_repair_attempts
+      return mcp_refusal if @mcp&.failure
+      if @mcp&.pending? && (@llm_client.provider == "anthropic" || max_iterations == 1)
+        prefetch = @mcp.prefetch_call
+        return mcp_refusal unless prefetch && max_tool_calls.positive?
+        # The final request must at least fit the question and a complete call/output pair.
+        minimum =
+          @chat_history +
+            [
+              { role: "assistant", content: "", tool_calls: [prefetch] },
+              { role: "tool", tool_call_id: prefetch["id"], content: "{}" },
+            ]
+        @mcp.execution.budget.check!(completion_parameters(minimum))
+        synthetic = { "choices" => [{ "message" => { "tool_calls" => [prefetch] } }] }
+        if reasoning_model?
+          @responses_context.concat(@llm_client.responses_input([{ tool_calls: [prefetch] }]))
+        end
+        handle_tool_calls(synthetic, opts)
+        tool_call_count += 1
+        return mcp_refusal if @mcp.pending? || @mcp.failure
+      end
       ::DiscourseChatbot.progress_debug_message <<~EOS
         ===============================
         # New Query
@@ -613,16 +723,29 @@ module ::DiscourseChatbot
           -------------------------------
         EOS
         messages = @chat_history + (reasoning_model? ? @responses_context : @inner_thoughts)
-        use_tools = iteration < max_iterations
+        use_tools =
+          iteration < max_iterations &&
+            !(url_validation_retries.positive? && remote_lookup_attempted?)
         res = create_chat_completion(messages, use_tools, iteration)
+        if @mcp
+          calls = Array(res.dig("choices", 0, "message", "tool_calls"))
+          @mcp.validate_calls!(calls)
+          if @mcp.pending? && calls.first&.dig("function", "name") != @mcp.required_name
+            return mcp_refusal
+          end
+          if (res["response_output"] || calls).to_json.bytesize >
+               SiteSetting.chatbot_mcp_request_bytes
+            raise TokenBudgetError, "Tool exchange exceeds the request budget"
+          end
+        end
         append_responses_output(res) if reasoning_model?
-        append_reasoning_summaries(res) if reasoning_model?
+        append_reasoning_summaries(res) if reasoning_model? && !@mcp
 
         if res.dig("error")
           error_text =
             "ERROR when trying to perform chat completion: #{res.dig("error", "message")}"
 
-          Rails.logger.error("Chatbot: #{error_text}")
+          Rails.logger.error(@mcp ? "Chatbot: Answer provider error" : "Chatbot: #{error_text}")
         end
 
         finish_reason = res["choices"][0]["finish_reason"]
@@ -642,6 +765,9 @@ module ::DiscourseChatbot
         end
 
         if %w[stop length].include?(finish_reason) && tools_calls.nil?
+          if @mcp&.strict? && !@mcp.grounded?(content.to_s, extract_http_urls(content))
+            return mcp_refusal
+          end
           if response_urls_valid?(content)
             if finish_reason == "length"
               Rails.logger.warn(
@@ -649,7 +775,12 @@ module ::DiscourseChatbot
               )
               return res
             end
-            return apply_advanced_local_reasoning(res, messages, iteration, max_iterations)
+            reviewed = apply_advanced_local_reasoning(res, messages, iteration, max_iterations)
+            if @mcp&.strict?
+              answer = response_content(reviewed)
+              return mcp_refusal unless @mcp.grounded?(answer, extract_http_urls(answer))
+            end
+            return reviewed
           end
 
           url_validation_retries += 1
@@ -669,11 +800,13 @@ module ::DiscourseChatbot
 
           ensure_chain_token_budget!
           tool_results = handle_tool_calls(res, opts)
+          return mcp_refusal if @mcp && (@mcp.failure || @mcp.pending?)
         else
           raise "Unexpected finish reason: #{finish_reason}"
         end
 
         if (image_content = direct_image_tool_result(tool_results))
+          return mcp_refusal if @mcp&.strict?
           return({ "choices" => [{ "message" => { "content" => image_content } }] })
         end
 
@@ -726,10 +859,12 @@ module ::DiscourseChatbot
       else
         res
       end
+    rescue Mcp::Error
+      raise
     rescue => e
       append_advanced_local_reasoning_outcome("strategy_failed", strategy: strategy || "advanced")
       Rails.logger.warn(
-        "Chatbot: Advanced local reasoning failed; returning the initial answer: #{e.class}: #{e.message}",
+        "Chatbot: Advanced local reasoning failed; returning the initial answer: #{e.class}#{": #{e.message}" unless @mcp}",
       )
       res
     end
@@ -986,9 +1121,29 @@ module ::DiscourseChatbot
     end
 
     def append_responses_output(res)
-      @responses_context.concat(
-        Array(res["response_output"]).map { |output_item| output_item.deep_symbolize_keys },
-      )
+      items = Array(res["response_output"])
+      items = items.filter_map { |item| text_response_item(item) } if @mcp
+      @responses_context.concat(items.map(&:deep_symbolize_keys))
+    end
+
+    def text_response_item(item)
+      base = item.slice("id", "type", "status")
+      case item["type"]
+      when "function_call"
+        base.merge(item.slice("name", "arguments"), "call_id" => item["call_id"] || item["id"])
+      when "reasoning"
+        base.merge("summary" => [])
+      when "message"
+        content =
+          Array(item["content"]).filter_map do |part|
+            if part["type"] != "output_text" || !part["text"].is_a?(String) ||
+                 Mcp.binary_text?(part["text"])
+              next
+            end
+            part.slice("type", "text")
+          end
+        base.merge("role" => "assistant", "content" => content) if content.present?
+      end
     end
 
     def append_reasoning_summaries(res)
@@ -1023,7 +1178,7 @@ module ::DiscourseChatbot
       return if !content.start_with?("!") || !content.end_with?(")")
       return if !content.match?(%r{(upload://)?([a-zA-Z0-9]+)(\..*)?})
 
-      content if response_urls_valid?(content)
+      content if response_urls_valid?(content, direct_image: true)
     end
 
     def handle_tool_calls(res, opts)
@@ -1057,6 +1212,7 @@ module ::DiscourseChatbot
         args_str = tool_call["function"]["arguments"]
         tool_call_id = tool_call["id"]
         tool_result = normalize_tool_result(call_tool(tool_name, args_str, opts))
+        @mcp&.called(tool_name, tool_call_id, tool_result[:non_post_urls_found])
         collect_trusted_url_provenance(tool_result)
         result = tool_result[:content].to_s
         tool_results << { name: tool_name, content: result }
@@ -1083,6 +1239,7 @@ module ::DiscourseChatbot
           topic_ids_found: Array(result_hash[:topic_ids_found]),
           non_post_urls_found: Array(result_hash[:non_post_urls_found]),
           provenance_declared: true,
+          explicit_sources: result_hash[:explicit_sources],
         }
       else
         {
@@ -1096,6 +1253,10 @@ module ::DiscourseChatbot
     end
 
     def collect_trusted_url_provenance(tool_result)
+      if tool_result[:explicit_sources]
+        @trusted_url_provenance_collected = true
+        return
+      end
       content = tool_result[:content].to_s
       absolute_urls = extract_http_urls(content)
       relative_forum_paths = extract_relative_forum_paths(content)
@@ -1153,7 +1314,7 @@ module ::DiscourseChatbot
     def call_tool(tool_name, args_str, opts)
       begin
         args = JSON.parse(args_str)
-        ::DiscourseChatbot.progress_debug_message <<~EOS
+        ::DiscourseChatbot.progress_debug_message <<~EOS unless @mcp
           +++++++++++++++++++++++++++++++++++++++
           I used '#{tool_name}' to help me
           args_str was '#{JSON.pretty_generate(args)}'
@@ -1161,6 +1322,7 @@ module ::DiscourseChatbot
           +++++++++++++++++++++++++++++++++++++++
         EOS
         tool = @tool_mapping[tool_name]
+        return I18n.t("chatbot.prompt.rag.call_function.error") unless tool
         if %w[escalate_to_staff remaining_bot_quota].include?(tool_name)
           tool_result = tool.process(args, opts)
         elsif ["vision"].include?(tool_name)
@@ -1175,9 +1337,14 @@ module ::DiscourseChatbot
         @total_tokens += quota_tokens
         @tool_quota_tokens += quota_tokens
         @chain_tokens += tool_result[:model_token_usage].to_i
+        @mcp&.local_success(tool_name) if tool_result[:answer].present?
         tool_result[:answer]
+      rescue NonRetryableError
+        raise
       rescue => e
-        Rails.logger.error("Chatbot: There was a problem with local tool arguments, message: #{e}")
+        Rails.logger.error(
+          "Chatbot: There was a problem with local tool arguments, message: #{@mcp ? e.class : e}",
+        )
         I18n.t("chatbot.prompt.rag.call_function.error")
       end
     end
@@ -1219,24 +1386,27 @@ module ::DiscourseChatbot
     def legal_non_post_urls?(res, non_post_urls_found)
       return true if res.blank?
 
+      remote_sources = Array(@mcp&.sources).to_set
       normalized_allowed_urls = non_post_urls_found.filter_map { |url| normalize_url(url) }.to_set
       extract_http_urls(res)
         .reject { |url| local_forum_url?(url) }
-        .all? { |url| normalized_allowed_urls.include?(normalize_url(url)) }
+        .all? do |url|
+          normalized_allowed_urls.include?(normalize_url(url)) || remote_sources.include?(url)
+        end
     end
 
     def extract_http_urls(content)
-      content.to_s.scan(%r{\bhttps?://[^\s<]+}).map { |url| url.sub(/[\]\[)},.;:!?"']+\z/, "") }
+      pattern = remote_lookup_attempted? ? %r{\bhttps?://[^\s<>]+}i : %r{\bhttps?://[^\s<>]+}
+      content.to_s.scan(pattern).map { |url| strip_url_delimiters(url) }
     end
 
     def extract_relative_forum_paths(content)
       content
         .to_s
-        .scan(%r{(?<![[:alnum:]])(/t/[^\s<]+)})
+        .scan(%r{(?<![[:alnum:]])(/t/[^\s<>]+)})
         .flatten
-        .map { |path| path.sub(/[\]\[)},.;:!?"']+\z/, "") }
         .filter_map do |path|
-          URI.parse(path).path
+          URI.parse(strip_url_delimiters(path)).path
         rescue URI::Error
           nil
         end
@@ -1264,14 +1434,35 @@ module ::DiscourseChatbot
       false
     end
 
-    def response_urls_valid?(content)
-      return true if !SiteSetting.chatbot_url_integrity_check || !@trusted_url_provenance_collected
+    def response_urls_valid?(content, direct_image: false)
+      return true unless @trusted_url_provenance_collected
+      return true unless SiteSetting.chatbot_url_integrity_check || remote_lookup_attempted?
+      if remote_lookup_attempted? && !direct_image
+        # These destinations would otherwise escape both HTTP and forum provenance checks.
+        return false if content.to_s.match?(%r{\b(?!https?://)[a-z][a-z0-9.+-]*://}i)
+        if content.to_s.match?(%r{(?:\]\(\s*|<)(?!https?://)(?://|[a-z][a-z0-9.+-]*:)}i)
+          return false
+        end
+      end
 
       legal_post_urls?(content, @posts_ids_found, @topic_ids_found) &&
         legal_non_post_urls?(content, @non_post_urls_found)
     end
 
     private
+
+    def strip_url_delimiters(url)
+      # Markdown can wrap a link whose path itself ends in balanced parentheses.
+      excess = url.count(")") - url.count("(")
+      while url.end_with?(")", "]", "[", "}", ",", ".", ";", ":", "!", "?", '"', "'")
+        if url.end_with?(")")
+          break unless excess.positive?
+          excess -= 1
+        end
+        url.chop!
+      end
+      url
+    end
 
     def record_usage_stat(name, value)
       return if value.nil?

@@ -1,0 +1,43 @@
+.chatbot-mcp {
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  &__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+    margin-block: var(--space-3);
+  }
+
+  &__binding + &__binding {
+    margin-top: var(--space-4);
+    border-top: 1px solid var(--content-border-color);
+    padding-top: var(--space-4);
+  }
+
+  &__catalogue {
+    table-layout: fixed;
+    width: 100%;
+  }
+
+  pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 24rem;
+    overflow: auto;
+  }
+
+  summary {
+    cursor: pointer;
+    padding-block: var(--space-2);
+  }
+
+  @media (width <= 40rem) {
+    &__catalogue .d-table__row {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+    }
+  }
+}

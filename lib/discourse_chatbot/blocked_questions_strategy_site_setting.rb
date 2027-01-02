@@ -6,7 +6,7 @@ module DiscourseChatbot
   class BlockedQuestionsStrategySiteSetting < ::EnumSiteSetting
     def self.values
       strategies = ["examples"]
-      strategies.unshift("system_one") if SystemOneClient.configured?
+      strategies.unshift("system_one") if DecisionClient.configured?
       strategies.map do |strategy|
         { name: "chatbot.blocked_questions_strategy.#{strategy}", value: strategy }
       end

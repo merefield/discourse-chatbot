@@ -1,12 +1,6 @@
 # frozen_string_literal: true
 require_relative "../plugin_helper"
 
-RSpec.configure do |config|
-  config.prepend_before(:suite) do
-    User.find_by(username: "Chatbot") || Fabricate(:user, username: "Chatbot")
-  end
-end
-
 describe ::DiscourseChatbot::Bot do
   let(:opts) { {} }
   let(:rag) { described_class.new(opts) }
@@ -577,6 +571,16 @@ describe ::DiscourseChatbot::Bot do
     expect(
       described_class.new({}).legal_non_post_urls?(response, ["https://example.com/docs"]),
     ).to eq(true)
+  end
+
+  it "keeps balanced parentheses in trusted URLs while stripping Markdown delimiters" do
+    url = "https://example.com/Guide_(advanced_(v2))"
+    response = "See #{url}, [guide](#{url}). Also (#{url}) and <#{url}>."
+    bot = described_class.new({})
+
+    expect(bot.extract_http_urls(response)).to eq([url] * 4)
+    expect(bot.legal_non_post_urls?(response, [url])).to be(true)
+    expect(bot.legal_non_post_urls?(response, [url.delete_suffix(")")])).to be(false)
   end
 
   it "requires query strings to match trusted non-post URLs" do
@@ -1978,6 +1982,12 @@ describe ::DiscourseChatbot::Bot, "#merge_tools" do
   let(:extension_tool_classes) { [] }
 
   before { ::DiscourseChatbot::Tool.stubs(:descendants).returns(extension_tool_classes) }
+
+  after do
+    extension_tool_classes.each do |klass|
+      klass.define_singleton_method(:available?) { |_opts| false }
+    end
+  end
 
   let(:enable_tools) do
     ->(*tool_names) { SiteSetting.chatbot_tools_low_trust = tool_names.join("|") }

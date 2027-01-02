@@ -102,6 +102,10 @@ RSpec.describe Jobs::ChatbotReply do
   end
 
   it "returns a blocked-question response with RAG inner thoughts and no quota or title cost" do
+    SiteSetting.chatbot_mcp_enabled = true
+    DiscourseChatbot::Mcp::Turn.expects(:build).never
+    DiscourseChatbot::Mcp::Connection.expects(:new).never
+    DiscourseChatbot::DecisionClient.expects(:new).never
     SiteSetting.chatbot_blocked_questions_enabled = true
     SiteSetting.chatbot_blocked_question_examples = [
       { category: "Politics", example_question: "Who should I vote for in the next election?" },
@@ -152,6 +156,7 @@ RSpec.describe Jobs::ChatbotReply do
   it "declines off-topic questions through System One without examples or generative-model quota" do
     SiteSetting.chatbot_blocked_questions_enabled = true
     SiteSetting.chatbot_system_one_out_of_scope_threshold = 0.75
+    SiteSetting.chatbot_decision_provider = "jev"
     SiteSetting.chatbot_system_one_key = "test-system-one-key"
     SiteSetting.chatbot_blocked_question_examples = "[]"
     SiteSetting.chatbot_private_message_auto_title = true
