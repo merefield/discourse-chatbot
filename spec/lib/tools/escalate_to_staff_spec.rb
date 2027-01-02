@@ -1,20 +1,13 @@
 # frozen_string_literal: true
 require_relative "../../plugin_helper"
 
-RSpec.configure do |config|
-  config.prepend_before(:suite) do
-    User.find_by(username: "Chatbot") || Fabricate(:user, username: "Chatbot")
-  end
-end
-
 describe ::DiscourseChatbot::Tools::EscalateToStaff do
   subject(:escalate_to_staff) { described_class.new }
 
   fab!(:user)
   fab!(:bot_user, :user)
-  let(:chatbot_user) { User.find_by(username: "Chatbot") }
 
-  before { SiteSetting.chatbot_bot_user = chatbot_user.username }
+  before { SiteSetting.chatbot_bot_user = bot_user.username }
 
   it "returns an error if fired from a Post" do
     opts = { type: ::DiscourseChatbot::POST }

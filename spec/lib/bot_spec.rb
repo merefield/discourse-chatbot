@@ -1,12 +1,6 @@
 # frozen_string_literal: true
 require_relative "../plugin_helper"
 
-RSpec.configure do |config|
-  config.prepend_before(:suite) do
-    User.find_by(username: "Chatbot") || Fabricate(:user, username: "Chatbot")
-  end
-end
-
 describe ::DiscourseChatbot::Bot do
   let(:opts) { {} }
   let(:rag) { described_class.new(opts) }
