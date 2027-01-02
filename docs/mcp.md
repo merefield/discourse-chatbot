@@ -23,6 +23,8 @@ Create the following three bindings by selecting **Add binding** on the appropri
 
 The field picker controls the model-facing arguments. Leave unneeded fields blank. Every required argument must be exposed or pinned. A boolean `false` differs from a string `"false"`. Never put credentials in an argument or description. The server validates the projected input, rejects unknown and fixed keys, merges the fixed values last and checks the complete input against the discovered constraints. A URL argument cannot change the endpoint or headers.
 
+When a refresh removes a fixed argument, the binding stays suspended. Its editor lists the missing names. Check what the connection can now read, set replacement filters where needed, and confirm the removal separately before previewing and saving. For example, if B stops accepting `collections`, keep the binding disabled until you can still limit it to the intended documents. A binding used by a strict rule must keep both excerpt and source paths.
+
 Configure **Results and budgets** as follows. Start with four results and 1,500 estimated tokens on the manuals binding. Set the policies binding to two results and 600 tokens to keep the two uses independent.
 
 | Binding | Collection | Title | Excerpt | Canonical source |
@@ -69,7 +71,9 @@ Chatbot ranks eligible bindings across all connections, with the required lookup
 
 For a custom model, set the window to a conservative value no greater than the smallest model window in use. Check the output limits too. For example, a 25,000-token reasoning output limit leaves at most 7,512 estimated input tokens in a 32,768-token window. The estimator counts two printable ASCII bytes per token, rounding up, and one token per non-ASCII byte. It measures the answer client’s JSON encoding, including escaping and wrappers. This is an estimate and a byte guard. Tokenisation and provider-side overhead vary. Increase the reserve for uncertainty.
 
-Each request is checked independently, including follow-ups and reviews. Optional definitions and remote outputs can be omitted to fit. Call IDs and compact status outputs stay paired. If the base request cannot fit, Chatbot uses the existing token-limit reply. Peak input occupancy differs from summed input over repeated requests and from `chatbot_open_ai_max_chain_tokens`, which guards reported cumulative usage. See the [measured examples](mcp-verification.md#offline-measurements).
+Each request is checked independently, including follow-ups and reviews. Optional definitions and remote outputs can be omitted to fit. Call IDs and compact status outputs stay paired. Before a direct lookup, Chatbot checks that the question and a minimal call and output pair fit. If the base request cannot fit, Chatbot uses the existing token-limit reply. Peak input occupancy differs from summed input over repeated requests and from `chatbot_open_ai_max_chain_tokens`, which guards reported cumulative usage. See the [measured examples](mcp-verification.md#offline-measurements).
+
+Chatbot removes the leading bot mention when ranking tools, sending a direct lookup and checking evidence. It checks the original message and permissions again before sending retrieved passages to the answering model for another step. If access to those passages has changed, the turn stops. Link correction after a remote lookup uses only the evidence already retrieved.
 
 The formatter preserves upstream order, drops duplicates and invalid rows, and shortens an oversized first passage at a UTF-8 boundary. Only canonical HTTPS source fields on retained rows are trusted. Links in text, omitted rows and local forum links cannot confer remote provenance. Forum search uses its own post checks. Binary content and embedded files are excluded. Remote descriptions and server instructions are never promoted to system instructions. Treat returned text as untrusted.
 

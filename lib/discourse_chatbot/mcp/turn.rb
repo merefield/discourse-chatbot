@@ -64,7 +64,7 @@ module DiscourseChatbot
         return if %w[pm dm].include?(@audience.destination.first)
         key = binding.exposed_inputs.first
         return unless binding.definition.dig("parameters", "properties", key, "type") == "string"
-        query = @audience.query.strip
+        query = @audience.question.strip
         return if query.blank? || query.bytesize > 2048 || query.match?(/\[quote|^[[:blank:]]*>/i)
         {
           "id" => "call_#{SecureRandom.hex(10)}",
@@ -78,12 +78,15 @@ module DiscourseChatbot
 
       def invoke(binding, arguments)
         required = binding.local_name == required_name
-        result = execution.run(binding, arguments, strict: strict? && required) { verify!(binding) }
+        result =
+          execution.run(binding, arguments, strict: strict? && required) do
+            raise Error, :revoked if revoked_bindings([binding]).any?
+          end
         @used[binding.id] = binding
         if required
           @fulfilled = true
           if strict?
-            @evidence = Evidence.new(@audience.query, result.rows)
+            @evidence = Evidence.new(@audience.question, result.rows)
             @failure = "empty" unless @evidence.relevant?
           end
         end
@@ -128,12 +131,17 @@ module DiscourseChatbot
         required_name.present? && !@fulfilled
       end
 
-      def current?
-        verify!(*@used.values)
-        true
-      rescue BoundedHttp::Error
+      def revalidate!(offer_tools: false)
+        revoked = revoked_bindings(offer_tools ? @remote.values : @used.values)
+        if revoked.any? { |binding| @used.key?(binding.id) || binding.local_name == required_name }
+          raise Error, :revoked
+        end
+        names = revoked.map(&:local_name)
+        names.each { |name| candidates.reasons[name] = "revoked" }
+        names
+      rescue Error
         @failure = "unavailable"
-        false
+        raise
       end
 
       def refusal
@@ -236,7 +244,7 @@ module DiscourseChatbot
         { answer: { result: content, explicit_sources: true, non_post_urls_found: urls } }
       end
 
-      def verify!(*bindings)
+      def revoked_bindings(bindings)
         ActiveRecord::Base.uncached do
           audience = Audience.resolve(@opts)
           unless audience && audience.destination == @audience.destination &&
@@ -245,18 +253,16 @@ module DiscourseChatbot
             raise Error, :revoked
           end
 
-          return if bindings.empty?
+          return [] if bindings.empty?
           records = Binding.preload(tool: :server).where(id: bindings.map(&:id)).index_by(&:id)
-          bindings.each do |binding|
+          bindings.reject do |binding|
             current = records[binding.id]
-            unless current && candidates.fits?(binding.local_name) &&
-                     current.updated_at == binding.updated_at &&
-                     current.fixed_arguments == binding.fixed_arguments &&
-                     current.server.generation == binding.server.generation &&
-                     current.approved_fingerprint == binding.approved_fingerprint &&
-                     !CandidateList.exclusion(current, audience)
-              raise Error, :revoked
-            end
+            current && candidates.fits?(binding.local_name) &&
+              current.updated_at == binding.updated_at &&
+              current.fixed_arguments == binding.fixed_arguments &&
+              current.server.generation == binding.server.generation &&
+              current.approved_fingerprint == binding.approved_fingerprint &&
+              !CandidateList.exclusion(current, audience)
           end
         end
       end

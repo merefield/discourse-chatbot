@@ -16,7 +16,7 @@ module DiscourseChatbot
         @selected = []
         @definition_tokens = 0
         @positions = {}
-        @words = words(audience.query.first(4000))
+        @words = words(audience.question.first(4000))
         rank(bindings || Binding.preload(tool: :server).to_a)
       end
 

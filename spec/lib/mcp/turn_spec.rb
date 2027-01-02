@@ -141,6 +141,36 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
   end
 
   %w[gpt-4.1-mini gpt-6-sol].each do |model_name|
+    it "rejects an oversized #{model_name} prefetch before sending the question" do
+      SiteSetting.chatbot_open_ai_model_low_trust = model_name
+      SiteSetting.chatbot_mcp_request_bytes = 1024
+      SiteSetting.chatbot_chain_of_thought_max_iterations = 1
+      require_help
+      help.update!(allow_prefetch: true)
+      serve_help
+      expect { answer }.to raise_error(DiscourseChatbot::Bot::TokenBudgetError)
+      expect(requests).to be_empty
+      expect(a_request(:post, first.endpoint)).to have_been_made.twice
+    end
+
+    it "repairs links on #{model_name} without offering tools or rerunning a changed lookup" do
+      SiteSetting.chatbot_open_ai_model_low_trust = model_name
+      serve_help
+      model(
+        { "mcp_help" => { query: "setup" } },
+        "See https://other.example.org/guide",
+        { "mcp_help" => { query: "setup guide" } },
+        reply_text,
+      )
+      expect { answer }.to raise_error(
+        DiscourseChatbot::Bot::ChainLimitError,
+        /tools were disabled/,
+      )
+      expect(requests.size).to eq(3)
+      expect(names(requests.last)).to be_empty
+      expect(a_request(:post, first.endpoint)).to have_been_made.times(4)
+    end
+
     it "measures the escaped #{model_name} payload and keeps a response per omitted call" do
       SiteSetting.chatbot_open_ai_model_low_trust = model_name
       help.update!(purpose: "Help & <guidance>")
@@ -243,6 +273,17 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
     expect(requests.size).to eq(2)
   end
 
+  it "ignores the triggering bot mention when matching a short question to evidence" do
+    SiteSetting.chatbot_bot_user = bot.username
+    post.update!(raw: "@#{bot.username.upcase}, warranty?")
+    require_help
+    sentence = "The warranty lasts one year."
+    serve_help([{ excerpt: sentence, href: source }])
+    cited = "#{sentence} #{source}"
+    model({ "mcp_help" => { query: "warranty" } }, cited)
+    expect(answer[:reply]).to eq(cited)
+  end
+
   it "declines a strict answer when both retained sources are cited against the wrong claims" do
     require_help
     other = "https://docs.example.org/offline"
@@ -286,6 +327,7 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
     end
     expect(answer[:reply]).to eq("No documentation.")
     expect(names(requests.first)).to contain_exactly("calculate", "mcp_help", "mcp_manuals")
+    expect(names(requests.last)).to eq(["calculate"])
     expect(requests.last["messages"].count { |message| message["role"] == "tool" }).to eq(3)
     [first, second].each do |server|
       expect(a_request(:post, server.endpoint)).to have_been_made.twice
@@ -329,6 +371,16 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
     end
     expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.unavailable"))
     expect(DiscourseChatbot::Mcp::Event.last.details["failure"]).to eq("unavailable")
+  end
+
+  it "stops before sending revoked evidence to a comparison or review" do
+    SiteSetting.chatbot_advanced_local_reasoning = "best_of_two"
+    serve_help
+    model({ "mcp_help" => { query: "setup" } }, reply_text, "Another answer", "A") do |index|
+      help.update!(enabled: false) if index == 2
+    end
+    expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.unavailable"))
+    expect(requests.length).to eq(2)
   end
 
   it "declines a local answer when a strict lookup replaces the fulfilled requirement" do
@@ -510,10 +562,10 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
       ],
     )
     tool = { "mcp_help" => { query: "setup" } }
-    model(tool, "See #{incidental}", tool, reply_text, "An alternative #{source}", "A")
+    model(tool, tool, "See #{incidental}", reply_text, "An alternative #{source}", "A")
     expect(answer[:reply]).to eq(reply_text)
     expect(requests.size).to eq(6)
-    expect(requests.last(2).all? { |request| request["tools"].nil? }).to eq(true)
+    expect(requests.last(3).all? { |request| request["tools"].nil? }).to eq(true)
     expect(requests[3].to_json).to include("already_retrieved")
     expect(a_request(:post, first.endpoint)).to have_been_made.times(4)
     expect(DiscourseChatbot::Mcp::Event.last.details["cache_hits"]).to eq(1)
@@ -572,18 +624,23 @@ RSpec.describe DiscourseChatbot::Bot, "#get_response" do
     extension&.define_singleton_method(:available?) { |_opts| false }
   end
 
-  it "refuses calls after the destination moves or the server is deleted" do
-    model({ "mcp_help" => { query: "how" } }, "Answer for the old category.") do |count|
+  it "stops the turn without another model request after the destination moves" do
+    model({ "mcp_help" => { query: "how" } }) do |count|
       topic.update!(category: Fabricate(:category)) if count == 1
     end
     expect(answer[:reply]).to eq(I18n.t("chatbot.mcp.unavailable"))
-    expect(requests.last.to_json).to include("revoked")
-    topic.update!(category: area)
+    expect(requests.size).to eq(1)
+    expect(DiscourseChatbot::Mcp::Event.last.details.dig("calls", 0, "failure")).to eq("revoked")
+    expect(a_request(:post, first.endpoint)).to have_been_made.twice
+  end
+
+  it "rejects a deleted server's tool and removes its definition from the next request" do
     model({ "mcp_help" => { query: "how" } }, "Unavailable.") do |count|
-      first.destroy! if count == 3
+      first.destroy! if count == 1
     end
     expect(answer[:reply]).to eq("Unavailable.")
     expect(requests.last.to_json).to include("revoked")
+    expect(names(requests.last)).to eq(["calculate"])
     expect(a_request(:post, first.endpoint)).to have_been_made.twice
   end
 

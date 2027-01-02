@@ -224,8 +224,13 @@ module ::DiscourseChatbot
 
       @chat_history += prompt
 
-      res = generate_response(opts)
-      res = mcp_refusal if @mcp && !@mcp.current?
+      begin
+        res = generate_response(opts)
+        @mcp&.revalidate!
+      rescue Mcp::Error => error
+        raise unless @mcp && error.code == "revoked"
+        res = mcp_refusal
+      end
 
       {
         reply: res["choices"][0]["message"]["content"],
@@ -508,6 +513,26 @@ module ::DiscourseChatbot
       tools.index_by(&:name)
     end
 
+    def completion_parameters(messages, parameter_overrides: {}, include_logprobs: nil)
+      if reasoning_model?
+        return(
+          responses_parameters(
+            messages,
+            include_reasoning_summary: SiteSetting.chatbot_open_ai_include_reasoning_summaries,
+          )
+        )
+      end
+
+      parameters =
+        chat_completions_parameters(messages).merge(
+          chat_completions_generation_parameters,
+          completion_token_limit_parameters,
+        )
+      include_logprobs = uncertainty_guided_reasoning? if include_logprobs.nil?
+      parameters[:logprobs] = true if include_logprobs && @logprobs_supported != false
+      parameters.merge!(parameter_overrides)
+    end
+
     def create_chat_completion(
       messages,
       use_tools = true,
@@ -523,19 +548,22 @@ module ::DiscourseChatbot
           +++++++++++++++++++++++++++++++
         EOS
 
+        if @mcp && (iteration > 1 || @tool_selection_applied || remote_lookup_attempted?)
+          remove_mcp_tools(@mcp.revalidate!(offer_tools: use_tools))
+        end
         force_local_search =
           iteration == 1 &&
             SiteSetting.chatbot_tool_choice_first_iteration == FORCE_LOCAL_SEARCH_TOOL &&
             @tool_mapping.key?("local_forum_search") &&
             @tool_definitions.any? { |tool| tool["name"] == "local_forum_search" }
 
+        parameters =
+          completion_parameters(
+            messages,
+            parameter_overrides: parameter_overrides,
+            include_logprobs: include_logprobs,
+          )
         if reasoning_model?
-          parameters =
-            responses_parameters(
-              messages,
-              include_reasoning_summary: SiteSetting.chatbot_open_ai_include_reasoning_summaries,
-            )
-
           if @tools
             parameters[:tools] = responses_tools
             if !use_tools || (@restrict_tool_calls && @tool_mapping.empty?)
@@ -572,13 +600,6 @@ module ::DiscourseChatbot
           track_token_usage(raw_response["usage"])
           res = normalize_responses_response(raw_response)
         else
-          parameters =
-            chat_completions_parameters(messages).merge(chat_completions_generation_parameters)
-          parameters.merge!(completion_token_limit_parameters)
-          include_logprobs = uncertainty_guided_reasoning? if include_logprobs.nil?
-          parameters[:logprobs] = true if include_logprobs && @logprobs_supported != false
-          parameters.merge!(parameter_overrides)
-
           if @tools
             parameters.merge!(tools: @tools)
             if !use_tools
@@ -644,7 +665,10 @@ module ::DiscourseChatbot
           { type: "function", function: { name: name } }
         end
       end
-      removed = @mcp.fit!(parameters, use_tools: use_tools)
+      remove_mcp_tools(@mcp.fit!(parameters, use_tools: use_tools))
+    end
+
+    def remove_mcp_tools(removed)
       return if removed.empty?
       @tool_mapping.except!(*removed)
       @tool_definitions.reject! { |tool| removed.include?(tool["name"]) }
@@ -666,6 +690,14 @@ module ::DiscourseChatbot
       if @mcp&.pending? && (@llm_client.provider == "anthropic" || max_iterations == 1)
         prefetch = @mcp.prefetch_call
         return mcp_refusal unless prefetch && max_tool_calls.positive?
+        # The final request must at least fit the question and a complete call/output pair.
+        minimum =
+          @chat_history +
+            [
+              { role: "assistant", content: "", tool_calls: [prefetch] },
+              { role: "tool", tool_call_id: prefetch["id"], content: "{}" },
+            ]
+        @mcp.execution.budget.check!(completion_parameters(minimum))
         synthetic = { "choices" => [{ "message" => { "tool_calls" => [prefetch] } }] }
         if reasoning_model?
           @responses_context.concat(@llm_client.responses_input([{ tool_calls: [prefetch] }]))
@@ -691,7 +723,9 @@ module ::DiscourseChatbot
           -------------------------------
         EOS
         messages = @chat_history + (reasoning_model? ? @responses_context : @inner_thoughts)
-        use_tools = iteration < max_iterations
+        use_tools =
+          iteration < max_iterations &&
+            !(url_validation_retries.positive? && remote_lookup_attempted?)
         res = create_chat_completion(messages, use_tools, iteration)
         if @mcp
           calls = Array(res.dig("choices", 0, "message", "tool_calls"))
@@ -825,6 +859,8 @@ module ::DiscourseChatbot
       else
         res
       end
+    rescue Mcp::Error
+      raise
     rescue => e
       append_advanced_local_reasoning_outcome("strategy_failed", strategy: strategy || "advanced")
       Rails.logger.warn(

@@ -77,11 +77,16 @@ module DiscourseChatbot
           Budget.tokens(serialized) + reserve <= SiteSetting.chatbot_mcp_context_window
       end
 
-      def record!(parameters)
+      def check!(parameters)
         input = parameters.to_json
         unless fits?(parameters, input)
           raise Bot::TokenBudgetError, "Chatbot input exceeds its configured context limit"
         end
+        input
+      end
+
+      def record!(parameters)
+        input = check!(parameters)
         tokens = Budget.tokens(input)
         if parameters[:tools].present?
           @sent_definition_tokens = [@sent_definition_tokens, Budget.tokens(parameters[:tools])].max

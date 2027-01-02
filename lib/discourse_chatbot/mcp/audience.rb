@@ -76,6 +76,11 @@ module DiscourseChatbot
         @destination = [kind, @category_id, target, thread]
       end
 
+      def question
+        username = Regexp.escape(SiteSetting.chatbot_bot_user)
+        query.sub(/\A[[:space:]]*@#{username}(?=[[:space:],:!?]|\z)[,:]?[[:space:]]*/i, "")
+      end
+
       def exclusion(binding)
         return "trust_band" if binding.bands.exclude?(band)
         return "group" if binding.group_ids.any? && (@groups & binding.group_ids).empty?
