@@ -37,6 +37,7 @@ module DiscourseChatbot
         record.class.transaction do
           record.lock! unless new_record
           record.assign_attributes(fields)
+          record.binding&.lock! if record.is_a?(Policy)
           record.save!
           Event.record!(@admin, new_record ? "create" : "update", record)
         end
@@ -54,11 +55,24 @@ module DiscourseChatbot
         end
       end
 
-      def binding(record, attributes, fingerprint:, reviewed:, preview: false)
+      def binding(
+        record,
+        attributes,
+        fingerprint:,
+        reviewed:,
+        discarded_fixed_inputs: [],
+        preview: false
+      )
         tool = Tool.find(attributes.fetch(:tool_id, record.tool_id))
         tool.server.with_lock do
           tool.reload
-          record.lock! if record.persisted?
+          if record.persisted?
+            record.lock!
+            removed = record.fixed_arguments.keys - tool.input_schema.fetch("properties", {}).keys
+            unless removed.to_set == discarded_fixed_inputs.to_set
+              raise Error, :removed_fixed_inputs
+            end
+          end
           record.assign_attributes(attributes)
           record.tool = tool
           if preview
@@ -101,8 +115,20 @@ module DiscourseChatbot
         end
       end
 
-      def self.server_details(server)
-        bindings = server.bindings.includes(:tool).to_a
+      def self.server_summaries(servers)
+        tools = Tool.where(server_id: servers.map(&:id))
+        counts = tools.group(:server_id, :available).count
+        # Preload schemas only for tools with bindings, regardless of catalogue size.
+        bindings =
+          Binding
+            .joins(:tool)
+            .merge(tools)
+            .preload(:tool)
+            .group_by { |binding| binding.tool.server_id }
+        servers.map { |server| server_details(server, bindings.fetch(server.id, []), counts) }
+      end
+
+      def self.server_details(server, bindings, counts)
         approved = bindings.select(&:approved?)
         {
           id: server.id,
@@ -119,8 +145,8 @@ module DiscourseChatbot
             :last_bytes,
             :revision,
           ),
-          discovered: server.tools.where(available: true).count,
-          unavailable: server.tools.where(available: false).count,
+          discovered: counts.fetch([server.id, true], 0),
+          unavailable: counts.fetch([server.id, false], 0),
           approved: approved.map(&:tool_id).uniq.size,
           changed: bindings.count { |binding| binding.tool.available && !binding.approved? },
           schema_tokens: approved.sum { |binding| Budget.definition_cost(binding.definition) },
@@ -130,6 +156,7 @@ module DiscourseChatbot
             end,
         }
       end
+      private_class_method :server_details
 
       def self.catalogue(server)
         site = RailsMultisite::ConnectionManagement.current_db

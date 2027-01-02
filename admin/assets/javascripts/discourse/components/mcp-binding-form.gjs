@@ -31,6 +31,9 @@ export default class McpBindingForm extends Component {
     key: `fixed_${index}`,
   }));
   data = this.#initialValues();
+  removedFixedInputs = Object.keys(
+    this.args.model.binding?.fixed_arguments || {}
+  ).filter((id) => !this.#hasField(id));
 
   @action
   async save(values) {
@@ -40,6 +43,13 @@ export default class McpBindingForm extends Component {
   @action
   async showPreview(values) {
     await this.#submit(values, true);
+  }
+
+  #hasField(id) {
+    return Object.hasOwn(
+      this.args.model.tool.input_schema.properties || {},
+      id
+    );
   }
 
   #initialValues() {
@@ -55,9 +65,12 @@ export default class McpBindingForm extends Component {
       category_ids: [],
       channel_ids: [],
       group_ids: [],
-      exposed_inputs: [],
       ...binding,
       ...binding?.result_mapping,
+      exposed_inputs: (binding?.exposed_inputs || []).filter((id) =>
+        this.#hasField(id)
+      ),
+      discard_removed: false,
       reviewed: false,
     };
     for (const field of this.fields) {
@@ -86,6 +99,9 @@ export default class McpBindingForm extends Component {
     return {
       id: binding?.id,
       reviewed: values.reviewed,
+      discarded_fixed_inputs: values.discard_removed
+        ? this.removedFixedInputs
+        : [],
       fingerprint: tool.fingerprint,
       binding: {
         tool_id: tool.id,
@@ -115,6 +131,10 @@ export default class McpBindingForm extends Component {
   async #submit(values, preview) {
     this.error = null;
     this.preview = null;
+    if (this.removedFixedInputs.length && !values.discard_removed) {
+      this.error = i18n("chatbot.mcp.confirm_removal");
+      return;
+    }
     try {
       const payload = this.#payload(values);
       if (preview) {
@@ -260,6 +280,22 @@ export default class McpBindingForm extends Component {
             </form.Field>
           </form.Fieldset>
           <form.Fieldset @title={{i18n "chatbot.mcp.input"}}>
+            {{#if this.removedFixedInputs.length}}
+              <p>{{i18n "chatbot.mcp.removed_fixed_inputs"}}</p>
+              <ul>
+                {{#each this.removedFixedInputs as |name|}}
+                  <li><code>{{name}}</code></li>
+                {{/each}}
+              </ul>
+              <form.Field
+                @name="discard_removed"
+                @title={{i18n "chatbot.mcp.discard_removed"}}
+                @type="checkbox"
+                as |field|
+              >
+                <field.Control />
+              </form.Field>
+            {{/if}}
             <McpSelect
               @form={{form}}
               @name="exposed_inputs"

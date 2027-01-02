@@ -13,7 +13,7 @@ module DiscourseChatbot
       end
 
       def self.snapshot(entry, checked: {})
-        raise Error, :invalid_catalogue unless entry.is_a?(Hash)
+        raise Error, :invalid_catalogue unless entry.is_a?(Hash) && storable?(entry)
         name = entry["name"]
         input = entry["inputSchema"]
         output = entry["outputSchema"]
@@ -48,6 +48,21 @@ module DiscourseChatbot
           fingerprint: Digest::SHA256.hexdigest(JSON.generate(Mcp.canonical(fields))),
         )
       end
+
+      # PostgreSQL text and JSONB reject NUL even when the wire JSON is well formed.
+      def self.storable?(value)
+        case value
+        when Hash
+          value.all? { |key, item| storable?(key) && storable?(item) }
+        when Array
+          value.all? { |item| storable?(item) }
+        when String
+          !value.include?("\0")
+        else
+          true
+        end
+      end
+      private_class_method :storable?
     end
   end
 end

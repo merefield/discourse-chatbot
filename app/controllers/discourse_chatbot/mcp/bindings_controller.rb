@@ -63,6 +63,8 @@ module DiscourseChatbot
           fields,
           fingerprint: params[:fingerprint],
           reviewed: params[:reviewed] == true,
+          discarded_fixed_inputs:
+            params.permit(discarded_fixed_inputs: []).fetch(:discarded_fixed_inputs, []),
           preview: preview,
         )
       end

@@ -38,6 +38,10 @@ module DiscourseChatbot
         tool.reviewable? && approved_fingerprint == tool.fingerprint
       end
 
+      def citation_mapping?
+        result_mapping["text"].present? && result_mapping["url"].present?
+      end
+
       def schema
         Schema.new(tool.input_schema, exposed_inputs, fixed_arguments)
       end
@@ -98,6 +102,9 @@ module DiscourseChatbot
           raise Error, :invalid_prefetch
         end
         raise Error, :invalid_mapping unless Formatter.valid_mapping?(result_mapping)
+        if persisted? && !citation_mapping? && policies.exists?(mode: "strict")
+          raise Error, :invalid_mapping
+        end
         if fixed_arguments.to_json.bytesize > 16_384 ||
              Budget.definition_cost(definition) > SiteSetting.chatbot_mcp_definition_tokens
           raise Error, :definition_limit

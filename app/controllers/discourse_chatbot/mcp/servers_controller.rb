@@ -6,7 +6,7 @@ module DiscourseChatbot
       def index
         render json: {
                  enabled: Mcp.active?,
-                 servers: Server.order(:name).map { |server| Configuration.server_details(server) },
+                 servers: Configuration.server_summaries(Server.order(:name)),
                  policies:
                    Policy
                      .order(:category_id)
@@ -24,7 +24,7 @@ module DiscourseChatbot
       def show
         server = Server.find(params[:id])
         render json: {
-                 server: Configuration.server_details(server),
+                 server: Configuration.server_summaries([server]).first,
                  tools: Configuration.catalogue(server),
                  **pickers,
                }

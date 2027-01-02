@@ -43,10 +43,7 @@ module DiscourseChatbot
           unless local_name.blank? && binding&.enabled && binding.approved?
             raise Error, :invalid_target
           end
-          if strict? &&
-               (!binding.result_mapping["url"].present? || !binding.result_mapping["text"].present?)
-            raise Error, :invalid_mapping
-          end
+          raise Error, :invalid_mapping if strict? && !binding.citation_mapping?
           if Budget.definition_cost(binding.definition) > SiteSetting.chatbot_mcp_definition_tokens
             raise Error, :definition_limit
           end

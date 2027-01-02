@@ -116,6 +116,8 @@ RSpec.describe Jobs::ChatbotMcpRefresh do
         definition.merge("inputSchema" => { "type" => "object", "properties" => [] }),
       ],
       [definition("changed"), definition.merge("outputSchema" => "invalid")],
+      [definition("changed"), definition.merge("description" => "Invalid\u0000description")],
+      [definition("changed"), definition.merge("annotations" => { "title" => "Bad\u0000title" })],
       [definition("changed"), definition("changed")],
     ].each do |bad_page|
       serve_catalogue(server.endpoint, tools: bad_page)

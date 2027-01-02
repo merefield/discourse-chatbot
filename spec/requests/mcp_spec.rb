@@ -36,6 +36,27 @@ RSpec.describe "Chatbot MCP administration" do
   before { enable_mcp }
 
   describe "#index" do
+    it "summarizes each server without querying each catalogue separately" do
+      sign_in(admin)
+      bind_tool(tool)
+      other = publish_server(name: "B")
+      bind_tool(other.tools.first, local_name: "mcp_manuals")
+      bind_tool(other.tools.first, local_name: "mcp_returns")
+      publish_server(name: "C", tools: [])
+
+      queries = track_sql_queries { get "#{root}/servers.json" }
+      expect(response.status).to eq(200)
+      entries = response.parsed_body["servers"]
+      expect(entries.pluck("name", "discovered", "approved")).to eq(
+        [["A", 2, 1], ["B", 1, 1], ["C", 0, 0]],
+      )
+      expect(entries[1]["bindings"].pluck("local_name")).to contain_exactly(
+        "mcp_manuals",
+        "mcp_returns",
+      )
+      expect(queries.grep(/FROM "chatbot_mcp_(?:bindings|tools)"/i).size).to be <= 3
+    end
+
     it "denies anonymous and non-admin access to every management and test operation" do
       get "#{root}/servers.json"
       expect(response.status).to be_in([403, 404])
@@ -116,6 +137,83 @@ RSpec.describe "Chatbot MCP administration" do
       expect(response.status).to eq(422)
       tool.update!(annotations: { "destructiveHint" => true })
       expect(tool.reviewable?).to eq(false)
+    end
+  end
+
+  describe "#update" do
+    before { sign_in(admin) }
+
+    it "requires explicit confirmation of lost fixed inputs before reapproving a changed tool" do
+      remote = publish_server(name: "B", tools: [second_definition])
+      binding =
+        bind_tool(
+          remote.tools.first,
+          exposed_inputs: ["term"],
+          fixed_arguments: {
+            "collections" => ["manuals"],
+            "include_archived" => false,
+          },
+        )
+      changed = second_definition
+      changed["inputSchema"]["properties"].delete("collections")
+      changed["inputSchema"]["required"].delete("collections")
+      serve_catalogue(remote.endpoint, tools: [changed])
+      refresh_server(remote)
+      expect(binding.reload).not_to be_approved
+      path = "#{root}/bindings/#{binding.id}.json"
+      options = {
+        id: binding.id,
+        binding: {
+          fixed_arguments: {
+            include_archived: false,
+          },
+        },
+        reviewed: true,
+        fingerprint: binding.tool.fingerprint,
+      }
+
+      post "#{root}/bindings/preview.json", params: options, as: :json
+      expect(response.status).to eq(422)
+      expect(response.body).not_to include("manuals")
+      put path, params: options.merge(discarded_fixed_inputs: ["include_archived"]), as: :json
+      expect(response.status).to eq(422)
+      expect(binding.reload).not_to be_approved
+      expect(binding.fixed_arguments).to include("collections" => ["manuals"])
+
+      options[:discarded_fixed_inputs] = ["collections"]
+      post "#{root}/bindings/preview.json", params: options, as: :json
+      expect(response.status).to eq(200)
+      expect(binding.reload).not_to be_approved
+      put path, params: options, as: :json
+      expect(response.status).to eq(200)
+      expect(binding.reload).to be_approved
+      expect(binding.fixed_arguments).to eq("include_archived" => false)
+    end
+
+    it "keeps the citation mapping required by an existing strict policy" do
+      binding = bind_tool(tool)
+      post "#{root}/policies.json",
+           params: {
+             policy: {
+               category_id: 0,
+               binding_id: binding.id,
+               mode: "strict",
+             },
+           },
+           as: :json
+      expect(response.status).to eq(201)
+      path = "#{root}/bindings/#{binding.id}.json"
+      options = { id: binding.id, binding: { result_mapping: { text: "excerpt" } } }
+      post "#{root}/bindings/preview.json", params: options, as: :json
+      expect(response.status).to eq(422)
+      put path, params: options, as: :json
+      expect(response.status).to eq(422)
+      expect(binding.reload.result_mapping["url"]).to eq("href")
+
+      options[:binding][:result_mapping][:url] = "source.link"
+      put path, params: options, as: :json
+      expect(response.status).to eq(200)
+      expect(binding.reload.result_mapping["url"]).to eq("source.link")
     end
   end
 

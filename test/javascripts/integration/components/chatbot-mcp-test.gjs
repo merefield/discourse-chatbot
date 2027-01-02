@@ -76,6 +76,62 @@ module("Integration | Component | Chatbot MCP", function (hooks) {
     assert.dom(".alert-error").hasText(i18n("chatbot.mcp.invalid_json"));
   });
 
+  test("reapproval requires confirmation of a removed filter and preserves the other fixed values", async function (assert) {
+    const model = discoveredTool();
+    model.binding = {
+      id: 5,
+      local_name: "mcp_returns",
+      purpose: "Company returns",
+      exposed_inputs: ["term", "old_input"],
+      fixed_arguments: { old_filter: ["returns"], archived: false },
+    };
+    let body;
+    pretender.post("/chatbot/admin/mcp/bindings/preview.json", (request) => {
+      body = JSON.parse(request.requestBody);
+      return response({ tokens: 62, definition: { name: "mcp_returns" } });
+    });
+
+    await render(<template><McpBindingForm @model={{model}} /></template>);
+    assert
+      .dom("form")
+      .includesText("old_filter", "the missing filter is named");
+    const form = formKit();
+    await form.field("fixed_1").fillIn('["returns"]');
+    await form.field("reviewed").toggle();
+    await click(".chatbot-mcp__preview");
+    assert.strictEqual(
+      body,
+      undefined,
+      "ordinary review cannot remove a filter"
+    );
+    assert
+      .dom(".alert-error")
+      .hasText(
+        i18n("chatbot.mcp.confirm_removal"),
+        "a separate review is required"
+      );
+    await form.field("discard_removed").toggle();
+    await click(".chatbot-mcp__preview");
+    assert.deepEqual(
+      body.discarded_fixed_inputs,
+      ["old_filter"],
+      "approval names exactly the removed filter"
+    );
+    assert.deepEqual(
+      body.binding.exposed_inputs,
+      ["term"],
+      "retired model inputs are omitted"
+    );
+    assert.deepEqual(
+      body.binding.fixed_arguments,
+      {
+        groups: ["returns"],
+        archived: false,
+      },
+      "the replacement and false value are preserved"
+    );
+  });
+
   test("eligibility names the first lookup and explains the private tool exclusion", async function (assert) {
     const model = { channels: [] };
     pretender.post("/chatbot/admin/mcp/effective.json", () =>
