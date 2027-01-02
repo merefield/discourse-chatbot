@@ -598,6 +598,12 @@ Leave a custom URL blank to use Chatbot's built-in official endpoint for the sel
 
 For OpenAI replies, GPT-6.3 Astra is opt-in and its lowest supported reasoning effort is `low`. When selected on the official endpoint, Chatbot sends `low` for a saved `none` or `minimal` without changing the saved setting.
 
+Claude Opus 5.6 and Sonnet 5.6 are opt-in reply and Vision choices. They use [Anthropic's OpenAI-compatible endpoint](https://platform.claude.com/docs/en/api/openai-sdk) and always-on thinking. For replies, use `chatbot_tool_choice_first_iteration = not_forced` (forced tool calls are unsupported); review the reply token limit and test the Vision tool separately, since reasoning counts toward the output budget. Opus 5.6 also [requires 30-day data retention](https://platform.claude.com/docs/en/release-notes/overview) unless your organization is eligible for zero data retention.
+
+### Upcoming OpenAI reply and vision retirement
+
+OpenAI's [deprecation schedule](https://developers.openai.com/api/docs/deprecations) lists 14 January 2027 for `gpt-4.1` and `gpt-4.1-mini`, currently the default Vision and reply models. Plan to select a supported replacement for each trust tier and separately for Vision before then. Test both capabilities with your API key; newer reasoning models use a different reply token budget and may need different Vision output limits. This update does not change saved settings or defaults.
+
 ### Retired OpenAI reply and vision selections
 
 OpenAI [shut down `gpt-5`, `gpt-5-pro`, `gpt-5-mini`, and `gpt-5-nano`](https://developers.openai.com/api/docs/deprecations) on 11 December 2026. If your site saved one of these IDs, choose and save a supported model in each affected OpenAI reply selector (low, medium, or high trust) and separately in `chatbot_open_ai_vision_model` if affected. Test replies and the Vision tool independently after changing their settings. Upgrading removes the old choices but does not rewrite saved settings, change defaults, or touch custom model names or endpoints.
