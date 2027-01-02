@@ -80,6 +80,7 @@ module DiscourseChatbot
           "required" => required & exposed,
           "additionalProperties" => false,
         }
+        project_object_constraints unless output
       rescue KeyError, TypeError, NoMethodError, JSON::JSONError
         raise Error.new(:unsupported_schema), cause: nil
       end
@@ -101,6 +102,31 @@ module DiscourseChatbot
       end
 
       private
+
+      def project_object_constraints
+        exposed = @projection["properties"].keys
+        minimum = @full.fetch("minProperties", 0) - @fixed.size
+        maximum = @full.fetch("maxProperties", exposed.size + @fixed.size) - @fixed.size
+        required = @projection["required"].size
+        raise Error, :input_fields if [minimum, required].max > [maximum, exposed.size].min
+        @projection["minProperties"] = minimum if minimum > required
+        @projection["maxProperties"] = maximum if maximum < exposed.size
+
+        # Whole-object constraints may include pins and values of unexposed fields.
+        return unless @full.key?("enum") || @full.key?("const")
+        choices = @full["enum"]
+        if @full.key?("const")
+          raise Error, :input_fields if choices && !choices.include?(@full["const"])
+          choices = [@full["const"]]
+        end
+        allowed =
+          choices.filter_map do |object|
+            next unless object.is_a?(Hash) && object.except(*exposed) == @fixed
+            object.slice(*exposed)
+          end
+        raise Error, :input_fields if allowed.empty?
+        @projection["enum"] = allowed
+      end
 
       def valid?(schema, value)
         Timeout.timeout(0.25) { JSONSchemer.schema(schema, format: false).valid?(value) }

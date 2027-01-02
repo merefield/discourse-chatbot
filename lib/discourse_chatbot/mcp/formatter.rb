@@ -112,52 +112,43 @@ module DiscourseChatbot
         structured = result["structuredContent"]
         if structured.is_a?(Hash) && Schema.valid_output?(@output_schema, structured)
           rows = unpack(structured)
-          if rows &&
-               (
-                 rows.empty? ||
-                   rows.any? { |row| field(row, @mapping.fetch("text", "$")).is_a?(String) }
-               )
-            return rows
-          end
+          return rows if rows
         end
+        content = Array(result["content"])
         blocks =
-          Array(result["content"]).filter_map do |block|
+          content.filter_map do |block|
             next unless block.is_a?(Hash) && block["type"] == "text" && block["text"].is_a?(String)
-            block["text"].strip.presence
+            block["text"].strip
           end
-        if blocks.empty?
+        if blocks.all?(&:empty?)
           raise Error, :invalid_mapping if structured
-          raise Error, :unsupported_content if result["content"].present?
+          raise Error, :unsupported_content if blocks.size < content.size
           return []
         end
-        rows =
-          blocks.flat_map do |text|
+        blocks.reject!(&:empty?)
+        mapped =
+          blocks.filter_map do |text|
             value =
               begin
                 JSON.parse(text, max_nesting: 32) if text.start_with?("{", "[")
               rescue JSON::ParserError
                 nil
               end
-            entries = unpack(value || text)
-            if entries.nil? ||
-                 (
-                   entries.any? &&
-                     entries.none? { |row| field(row, @mapping.fetch("text", "$")).is_a?(String) }
-                 )
-              raise Error, :invalid_mapping unless @mapping["fallback"] && !@strict
-              @plain_fallback = true
-              break blocks
-            end
-            entries
+            unpack(value || text)
           end
-        @mapping = {} if @plain_fallback
-        rows
+        # An empty mapped collection is a successful lookup even with surrounding commentary.
+        return mapped.flatten(1) if mapped.any?
+        raise Error, :invalid_mapping unless @mapping["fallback"] && !@strict
+        @mapping = {}
+        blocks
       end
 
       def unpack(value)
         collection = field(value, @mapping.fetch("collection", "$"))
         return if collection.nil?
-        collection.is_a?(Array) ? collection : [collection]
+        rows = collection.is_a?(Array) ? collection : [collection]
+        return rows if rows.empty?
+        rows if rows.any? { |row| field(row, @mapping.fetch("text", "$")).is_a?(String) }
       end
 
       def field(row, path)

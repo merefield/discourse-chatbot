@@ -65,6 +65,45 @@ RSpec.describe DiscourseChatbot::Mcp::Formatter do
     )
   end
 
+  it "distinguishes a successful blank text response from unsupported content" do
+    blank = { "type" => "text", "text" => "  \n\t" }
+    expect { format_result({ "content" => [blank] }, strict: true) }.to raise_error(
+      DiscourseChatbot::Mcp::Error,
+      "empty",
+    )
+    expect {
+      format_result({ "content" => [blank, { "type" => "image", "data" => "x" }] })
+    }.to raise_error(DiscourseChatbot::Mcp::Error, "unsupported_content")
+  end
+
+  it "keeps mapped rows across text blocks without falling back to introductory text or raw JSON" do
+    binding.update!(result_mapping: binding.result_mapping.merge("fallback" => true))
+    other = row.merge("excerpt" => "Another guide", "href" => "#{url}/two")
+    blocks = [
+      "Introduction",
+      { matches: [row] }.to_json,
+      { unrelated: "Metadata" }.to_json,
+      { matches: [row, other] }.to_json,
+    ]
+    payload = { "content" => blocks.map { |text| { "type" => "text", "text" => text } } }
+
+    [true, false].each do |strict|
+      result = format_result(payload, strict: strict)
+      expect(result.sources).to eq([url, other["href"]])
+      expect(result.rows.pluck(:text)).to eq([row["excerpt"], other["excerpt"]])
+      expect(result.dropped).to eq(1)
+    end
+  end
+
+  it "preserves an explicitly empty mapped collection alongside informational text" do
+    blocks = ["No matches", { matches: [] }.to_json]
+    payload = { "content" => blocks.map { |text| { "type" => "text", "text" => text } } }
+    expect { format_result(payload, strict: true) }.to raise_error(
+      DiscourseChatbot::Mcp::Error,
+      "empty",
+    )
+  end
+
   it "shortens UTF-8 at a safe boundary without dropping its title or canonical source" do
     long = row.merge("heading" => "Guide", "excerpt" => "é🍐 guide. " * 20_000)
     result = format_result({ "structuredContent" => { "matches" => [long] } }, tokens: 128)

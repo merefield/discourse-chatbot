@@ -26,6 +26,42 @@ RSpec.describe DiscourseChatbot::Mcp::Schema do
     end
   end
 
+  it "adjusts root property counts for fixed values and rejects impossible input choices" do
+    schema = second_definition["inputSchema"]
+    schema.merge!("required" => [], "minProperties" => 2, "maxProperties" => 2)
+    exposed = %w[term collections]
+    fixed = { "include_archived" => false }
+    projected = described_class.new(schema, exposed, fixed)
+    expect(projected.projection).to include("minProperties" => 1, "maxProperties" => 1)
+    expect(projected.arguments("term" => "install")).to eq(fixed.merge("term" => "install"))
+
+    expect { described_class.new(schema, ["term"], {}) }.to raise_error(
+      DiscourseChatbot::Mcp::Error,
+      "input_fields",
+    )
+    schema["required"] = ["term"]
+    expect { described_class.new(schema, ["term"], filters) }.to raise_error(
+      DiscourseChatbot::Mcp::Error,
+      "input_fields",
+    )
+  end
+
+  it "projects only compatible whole-object alternatives without revealing fixed values" do
+    original = second_definition["inputSchema"]
+    original["enum"] = [
+      filters.merge("term" => "install"),
+      filters.merge("term" => "support", "collections" => ["guides"]),
+    ]
+    schema = described_class.new(original, ["term"], filters)
+    expect(schema.projection["enum"]).to eq([{ "term" => "install" }])
+    expect(schema.arguments("term" => "install")).to eq(filters.merge("term" => "install"))
+    original["const"] = original["enum"].last
+    expect { described_class.new(original, ["term"], filters) }.to raise_error(
+      DiscourseChatbot::Mcp::Error,
+      "input_fields",
+    )
+  end
+
   it "resolves bounded local references and preserves typed alternatives" do
     schema = {
       "type" => "object",
